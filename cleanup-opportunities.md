@@ -1,73 +1,57 @@
 # Cleanup opportunities
 
+Active contributors: Rom Iluz
+
 This page lists maintenance opportunities verified against the current source tree. It does not infer dead code from names or import counts, and it does not make dependency-freshness claims.
 
-## Split oversized maintained source files
+## Complexity hotspots
 
-Repository guidance prefers files under about 500 lines. The following maintained source files currently exceed that guideline; generated output, dependencies, build artifacts, and tests are excluded.
+Repository guidance prefers files under about 500 lines. The following maintained source files currently exceed that guideline by the widest margin; generated output, dependencies, build artifacts, and tests are excluded.
 
-| Lines | File | Useful split boundary |
-| ---: | --- | --- |
-| 2,502 | [`apps/api/src/routes/v1.ts`](../apps/api/src/routes/v1.ts) | Separate memory, wiki, lifecycle, delivery-admin, and route-validation modules. |
-| 2,337 | [`apps/api/src/openapi-spec.ts`](../apps/api/src/openapi-spec.ts) | Split schemas and path groups, then assemble one exported document. |
-| 1,571 | [`apps/mcp/src/server.ts`](../apps/mcp/src/server.ts) | Separate tool definitions, input schemas, and handlers by domain. |
-| 1,417 | [`apps/web/app/demo/demo.module.css`](../apps/web/app/demo/demo.module.css) | Split layout, panels, visualization, and responsive styles. |
-| 1,310 | [`apps/web/app/landing.module.css`](../apps/web/app/landing.module.css) | Split section and component styles. |
-| 1,220 | [`packages/wiki-engine/src/okf.ts`](../packages/wiki-engine/src/okf.ts) | Separate parsing, normalization, projection, import, and export. |
-| 1,078 | [`packages/client/src/client.ts`](../packages/client/src/client.ts) | Separate memory, wiki, lifecycle, and administrative client methods. |
-| 941 | [`packages/wiki-engine/src/wiki-schema.ts`](../packages/wiki-engine/src/wiki-schema.ts) | Separate page, revision, mutation-intent, and delivery-intent schemas and indexes. |
-| 869 | [`packages/client/src/types.ts`](../packages/client/src/types.ts) | Group public types by the same client domains. |
-| 786 | [`packages/wiki-engine/src/wiki-bridge.ts`](../packages/wiki-engine/src/wiki-bridge.ts) | Separate normalization, reads, writes, and rendering-facing conversion. |
-| 726 | [`scripts/memory-eval-core.ts`](../scripts/memory-eval-core.ts) | Separate fixture loading, execution, and reporting. |
-| 689 | [`apps/web/app/globals.css`](../apps/web/app/globals.css) | Separate tokens, resets, shared primitives, and global utilities. |
-| 673 | [`scripts/real-agent-smoke.ts`](../scripts/real-agent-smoke.ts) | Separate scenario setup, execution, and assertions. |
-| 656 | [`apps/web/app/console/page.tsx`](../apps/web/app/console/page.tsx) | Extract data hooks and independent console panels. |
-| 608 | [`packages/memory-bridge/src/mdbrain-bridge.ts`](../packages/memory-bridge/src/mdbrain-bridge.ts) | Group compatibility facade functions by operation domain. |
-| 583 | [`apps/api/src/memory-delivery-runtime.ts`](../apps/api/src/memory-delivery-runtime.ts) | Separate promotion validation, dispatch, and reconciliation. |
-| 549 | [`packages/wiki-engine/src/wiki-connectors.ts`](../packages/wiki-engine/src/wiki-connectors.ts) | Give each connector its own module while retaining the common interface and registry. |
-| 520 | [`apps/api/src/app.ts`](../apps/api/src/app.ts) | Extract middleware and readiness composition. |
-| 518 | [`packages/memory-bridge/src/memongo-http-client.ts`](../packages/memory-bridge/src/memongo-http-client.ts) | Separate URL and transport policy, compatibility caching, and response handling. |
+| File | Lines | Refactoring suggestion |
+| --- | ---: | --- |
+| `apps/api/src/routes/v1.ts` | 2,502 | Separate memory, wiki, lifecycle, delivery-admin, and route-validation modules. Each route domain becomes its own file, with `v1.ts` assembling the router. |
+| `apps/api/src/openapi-spec.ts` | 2,337 | Split schemas and path groups into one module per resource, then assemble a single exported OpenAPI document. |
+| `apps/mcp/src/server.ts` | 1,571 | Separate tool definitions, input schemas, and handlers by domain (memory, wiki, lifecycle, admin). |
+| `packages/wiki-engine/src/okf.ts` | 1,220 | Separate parsing, normalization, projection, import, and export into focused modules. |
+| `packages/client/src/client.ts` | 1,078 | Separate memory, wiki, lifecycle, and administrative client methods into domain files. |
+| `packages/wiki-engine/src/wiki-schema.ts` | 941 | Separate page, revision, mutation-intent, and delivery-intent schemas and indexes. |
+| `packages/client/src/types.ts` | 869 | Group public types by client domain (memory, wiki, lifecycle, admin) to mirror the client split. |
+| `packages/wiki-engine/src/wiki-bridge.ts` | 786 | Separate normalization, reads, writes, and rendering-facing conversion. |
 
-Splitting should preserve public exports and tests. Line count alone is not evidence that a module is incorrect, so each split should follow an existing domain seam rather than create generic helper files.
+Line count alone does not prove a module is incorrect. Each split should follow an existing domain seam rather than creating generic helper files, and should preserve public exports and tests.
 
-## Add focused tests where only indirect coverage exists
+## TODOs and FIXMEs
 
-The following gaps are based on current test filenames and symbol searches:
+A case-sensitive search for `TODO`, `FIXME`, and `HACK` across active TypeScript and JavaScript under `apps/`, `packages/`, and `scripts/` returns zero matches. The codebase has no accumulated technical-debt markers.
 
-- [`apps/api/src/wiki-store-runtime.ts`](../apps/api/src/wiki-store-runtime.ts) has no dedicated test. API and delivery tests mock its exports, so they do not exercise singleton initialization, transaction forwarding, readiness transaction behavior, or shutdown.
-- [`apps/api/src/openapi-spec.ts`](../apps/api/src/openapi-spec.ts) has no dedicated test. `apps/api/src/app.test.ts` checks selected paths and properties through `/openapi.json`, but a focused contract test could compare all registered public routes and intentional omissions.
-- [`packages/tools/src/write-event.ts`](../packages/tools/src/write-event.ts) has no dedicated test. OpenAI and Vercel adapter tests exercise its effects indirectly; a focused suite could pin retry counts, idempotency-key reuse, callback failure handling, and non-retryable responses.
-- `packages/lib` has only [`packages/lib/src/redact.test.ts`](../packages/lib/src/redact.test.ts). Security- and reliability-sensitive helpers in [`packages/lib/src/ssrf.ts`](../packages/lib/src/ssrf.ts), [`packages/lib/src/secrets.ts`](../packages/lib/src/secrets.ts), [`packages/lib/src/retry.ts`](../packages/lib/src/retry.ts), and [`packages/lib/src/auth.ts`](../packages/lib/src/auth.ts) have no direct test references. Parameterized tests would make hostname edge cases, secret normalization, retry bounds, and provider-key resolution explicit.
+Keep this baseline by linking deferred work to a GitHub issue or this page instead of leaving unactionable markers in code. This result does not prove all cleanup work is complete; the concrete opportunities above come from file size and package structure.
 
-Not every file without a matching `*.test.ts` is untested. For example, [`packages/wiki-engine/src/wiki-renderer.ts`](../packages/wiki-engine/src/wiki-renderer.ts) is covered in `packages/wiki-engine/src/wiki-bridge.test.ts`, and filesystem containment is exercised through OKF and connector tests.
+## Dead ends
 
-## Finish or clearly gate connector stubs
+### `@mdbrain/memory` convenience re-export
 
-[`packages/wiki-engine/src/wiki-connectors.ts`](../packages/wiki-engine/src/wiki-connectors.ts) contains valid interfaces and permission-mapping seams, but several implementations stop before live ingestion:
+`packages/mdbrain-memory/src/index.ts` is two lines:
 
-| Connector | Verified current limit |
-| --- | --- |
-| Obsidian | Discovers and exports Markdown, but `ingest()` reports counts without creating or updating wiki pages. |
-| GitHub | `discover()` returns an empty source list, and `ingest()` performs no wiki write. |
-| Confluence | Validates configuration and maps space restrictions; discovery returns no sources, and ingestion performs no wiki write. |
-| Notion | Validates the integration token and maps sharing metadata; discovery and ingestion are stubs. |
-| Slack | Validates bot-token shape and maps channel privacy; discovery and ingestion are stubs. |
-| CRM | Validates provider credentials and maps record ownership; discovery and ingestion are stubs. |
+```typescript
+export * from "@mdbrain/memory-bridge"
+export * from "@mdbrain/client"
+```
 
-The practical cleanup is either to implement source access, durable cursors, governed writes, ACL revocation, deletion, and replay for a connector or to keep it explicitly labeled preview/read-first. Registration alone must not imply production synchronization.
+The package has no logic of its own. Its `package.json` declares dependencies on `@mdbrain/client` and `@mdbrain/memory-bridge` at exact `2.0.0` versions, plus TypeScript and Node types for development. The build and type-check scripts run `tsc` against the two-line entry point, producing a `dist/` that re-exports both packages.
 
-## Preserve the zero-marker baseline
+Inlining this package is technically possible: consumers that install `@mdbrain/memory` could instead install `@mdbrain/client` and `@mdbrain/memory-bridge` directly and import from each. The trade-off is convenience. The re-export gives consumers a single dependency to add when they want both the server-side gateway and the public client SDK. The [packages index](packages) already recommends using the direct packages when a consumer needs only one surface.
 
-A case-sensitive search for `TODO`, `FIXME`, and `HACK` across active TypeScript and JavaScript under `apps/`, `packages/`, and `scripts/` returns zero matches. There is no marker-cleanup backlog in active code.
+**Assessment:** The package is thin but intentional. It adds no maintenance cost beyond a version bump on each release, and removing it would break existing consumers who import from `@mdbrain/memory`. Leave it unless the publishable surface is being simplified.
 
-Keep this baseline by linking deferred work to an issue or this page instead of leaving unactionable markers. This result does not prove that all cleanup work is complete; the concrete opportunities above come from file size, test structure, and implemented connector behavior.
+### Thin wrappers
+
+No other thin-wrapper packages were found. `@mdbrain/lib` (zero runtime dependencies) contains shared types and utilities rather than re-exports, and all other packages contain substantive logic.
 
 ## Suggested order
 
-1. Add direct tests for wiki-store runtime behavior and the security-sensitive shared helpers.
-2. Split the API router and OpenAPI document around the same route domains, with parity tests in place first.
-3. Split the MCP server and client along those domains.
-4. Split wiki schema, OKF, bridge, and connector modules without changing their public package surface.
-5. Implement one connector end to end before expanding additional connector shells.
+1. Split the API router and OpenAPI document around route domains, with parity tests in place first.
+2. Split the MCP server and client along the same domains.
+3. Split wiki schema, OKF, and bridge modules without changing their public package surface.
 
-See [By the numbers](by-the-numbers) for the broader source inventory and [Background pitfalls](background--pitfalls) for invariants that cleanup must preserve.
+See [by the numbers](by-the-numbers) for the broader source inventory, [coding patterns](how-to-contribute--patterns-and-conventions) for the file-size guideline, and [build system and CI](how-to-contribute--tooling) for the test and lint workflow.

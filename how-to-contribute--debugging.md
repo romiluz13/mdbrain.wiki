@@ -1,8 +1,87 @@
 # Debugging
 
-Start with the narrowest observable boundary. Separate process health from dependency readiness, then inspect the dependency named by the failed check.
+Active contributors: Rom Iluz
 
-## Distinguish health from readiness
+Start with the narrowest observable boundary. Separate process health from dependency readiness, then inspect the dependency named by the failed check. Structured logging and redaction are built into `packages/lib`, so you can raise the log level without exposing secrets.
+
+## Logging
+
+### Levels
+
+`packages/lib/src/logger.ts` defines seven log levels ordered by priority:
+
+| Level | Priority | Console target |
+| --- | --- | --- |
+| `trace` | 0 | `console.debug` |
+| `debug` | 1 | `console.debug` |
+| `info` | 2 | `console.log` |
+| `warn` | 3 | `console.warn` |
+| `error` | 4 | `console.error` |
+| `fatal` | 5 | `console.error` |
+| `silent` | 6 | (suppressed) |
+
+The minimum level is resolved at each call from `process.env.MDBRAIN_LOG_LEVEL`. If that variable is unset, `MDBRAIN_DEBUG=1` or `DEBUG=1` sets the floor to `debug`. The default is `info`.
+
+### Structured output
+
+Each log line is formatted as:
+
+```text
+HH:MM:SS.mmm [subsystem] level: message {meta}
+```
+
+`createSubsystemLogger(subsystem)` returns a `SubsystemLogger` with `trace`, `debug`, `info`, `warn`, `error`, `fatal`, and `raw` methods. The `meta` argument is serialized to JSON and appended to the line. The `child(name)` method creates a nested logger with a `parent/child` subsystem prefix, so you can trace a request through subsystems without losing context.
+
+### Environment debugging
+
+Set `MDBRAIN_LOG_LEVEL` to increase verbosity:
+
+```bash
+MDBRAIN_LOG_LEVEL=debug bun run --cwd apps/api dev
+```
+
+The `.env.example` file documents `MDBRAIN_LOG_LEVEL` with accepted values `debug | info | warn | error` and a default of `info`. For deep tracing, use `trace`. For production noise reduction, use `warn` or `error`. The logger reads the environment on every call, so you do not need to restart after exporting the variable in the same process group.
+
+### Error formatting and redaction
+
+`packages/lib/src/errors.ts` and `packages/lib/src/redact.ts` run before error messages reach logs or API responses:
+
+- `formatErrorMessage` converts any value to a string and applies `redactSensitiveText`.
+- `formatUncaughtError` includes the stack for `Error` instances (after redaction) and handles `INVALID_CONFIG` codes without the stack.
+- `redactSensitiveText` masks API keys, bearer tokens, PEM private keys, MongoDB connection-string passwords, and known provider key prefixes (`sk-`, `ghp_`, `xox`, `AIza`, `npm_`, and others). Tokens are masked to `prefix***suffix`; short tokens become `***`.
+
+Do not bypass redaction when logging raw errors. Route unexpected values through `formatErrorMessage` or `formatUncaughtError` so secrets do not leak into logs.
+
+## Common errors
+
+### MemongoHttpError
+
+`MemongoHttpError` is defined in `packages/memory-bridge/src/memongo-http-client.ts`. It is thrown when a scoped tenant request or control request fails after retries and redirects. The error carries the HTTP status, the operation name, and a dependency tag (`contract`, `retrieval`, `control`, `embedding`, or `vector`) that the API readiness probe uses to identify which Memongo lane is down.
+
+### WikiDuplicateSlugError
+
+`WikiDuplicateSlugError` is defined in `packages/wiki-engine/src/wiki-bridge.ts`. It is thrown when `createWikiPage` or `updateWikiPage` encounters a slug that already exists. The error is mapped to an HTTP 409 conflict in the wiki routes. If you see this during a migration or import, check for duplicate slug inputs before retrying.
+
+### Contract incompatibility
+
+`packages/memory-bridge/src/memongo-http-client.ts` fetches the OpenAPI spec before the first scoped request and compares the advertised version and canonical digest against the pinned values. If either does not match, the client rejects the contract and no tenant traffic flows. This is a fail-closed design: do not bypass the check to restore traffic. Either restore the pinned Memongo version or perform the contract capture and compatibility review described below.
+
+### MongoDB validation errors
+
+MongoDB `$jsonSchema` validators reject JavaScript `undefined` when a field has a concrete BSON type. If you see a `Document failed validation` error on a wiki page insert, check that optional fields are absent rather than set to `undefined`. The pattern in `packages/wiki-engine/src/wiki-bridge.ts` uses conditional spreads:
+
+```ts
+const document = {
+	requiredField,
+	...(optionalValue ? { optionalField: optionalValue } : {}),
+}
+```
+
+`AGENTS.md` records this constraint. Preserve the conditional-spread pattern when extending page documents.
+
+## Troubleshooting runbook
+
+### Distinguish health from readiness
 
 The API exposes two different probes:
 
@@ -15,7 +94,7 @@ curl -fsS "$MDBRAIN_API_URL/ready"
 
 Readiness probes are coalesced and cached for one second in `apps/api/src/app.ts`. Wait longer than one second before using a new response to confirm a configuration change.
 
-## Diagnose Memongo configuration and contract failures
+### Verify the Memongo contract
 
 `packages/memory-bridge/src/memongo-runtime.ts` requires `MEMONGO_API_URL` and `MEMONGO_API_KEY`. If `MEMONGO_READINESS_CONTROL_LANES` includes `control`, `embedding`, or `vector`, it also requires `MEMONGO_CONTROL_API_KEY`. Lane names must be unique.
 
@@ -27,13 +106,11 @@ Check these conditions in order:
 4. Compare the advertised OpenAPI version and canonical digest with `MEMONGO_CONTRACT_VERSION` and `MEMONGO_CONTRACT_SHA256` in `packages/memory-bridge/src/memongo-runtime.ts`.
 5. Inspect `packages/memory-bridge/src/memongo-http-client.test.ts` when changing status mapping, retries, redirects, or malformed-response handling.
 
-MDBrain fails closed before a scoped request when the advertised contract is incompatible. Do not bypass that check to restore traffic.
-
 `bun run contract:capture` runs `scripts/capture-memongo-contract.ts` against `MEMONGO_API_URL`. It reads Memongo's health, readiness, and OpenAPI endpoints, writes versioned evidence under `docs/contracts/memongo/`, and refuses to overwrite existing evidence. Run it only as part of an intentional contract capture and compatibility review.
 
-## Diagnose wiki transaction failures
+### Verify the MongoDB connection
 
-The wiki requires `MDBRAIN_WIKI_MONGODB_URI`. `MDBRAIN_WIKI_DATABASE` defaults to `mdbrain_wiki`, and `MDBRAIN_WIKI_COLLECTION_PREFIX` defaults to `mdbrain_`.
+The wiki requires `MDBRAIN_WIKI_MONGODB_URI`. `MDBRAIN_WIKI_DATABASE` defaults to `mdbrain_wiki`, and `MDBRAIN_WIKI_COLLECTION_PREFIX` defaults to `mdbrain_`. `.env.example` shows the variables expected by the API.
 
 The readiness path in `apps/api/src/wiki-store-runtime.ts` does more than ping MongoDB: it starts a transaction and reads from the wiki pages collection. A standalone `mongod` can answer a ping but still fail with an error such as:
 
@@ -41,31 +118,33 @@ The readiness path in `apps/api/src/wiki-store-runtime.ts` does more than ping M
 Transaction numbers are only allowed on a replica set member or mongos
 ```
 
-Use a replica set or sharded cluster. For local development, the canonical stack is the single-container Atlas Local preview:
+Use a replica set or sharded cluster. For local development:
 
 ```bash
-./docker/mongodb/start-preview.sh
+# CRUD, governance, revisions, and transactions without Atlas Search
+docker compose -f docker/docker-compose.minimal.yml up -d
+
+# Atlas Search, vector search, and auto-embeddings
+docker compose -f docker/mongodb/docker-compose.preview.yml up -d
 ```
 
-The connection settings are documented in `docker/mongodb/README.md`; `.env.example` shows the wiki variables expected by the API. The standalone tier in `docker/mongodb/docker-compose.mongodb.yml` does not support transactions and is not sufficient for integrated wiki mutation tests.
+The standalone tier in `docker/mongodb/docker-compose.mongodb.yml` does not support transactions and is not sufficient for integrated wiki mutation tests.
 
-## Diagnose empty or failing wiki search
+### Verify Atlas Search requirements
 
 `packages/wiki-engine/src/wiki-schema.ts` creates ordinary MongoDB indexes separately from the `wiki_pages_vector` and `wiki_pages_text` search indexes. Search-index management requires `mongot`, available through Atlas or the Atlas Local preview stack. On plain Community Server without `mongot`, schema initialization logs that search-index management is unavailable and continues.
 
 This graceful initialization does not make hybrid search available. `packages/wiki-engine/src/wiki-search.ts` returns an empty result when the search aggregation cannot use its indexes. If search unexpectedly returns no results:
 
 1. Confirm that the deployment includes `mongot`, not only `mongod`.
-2. Inspect the MongoDB startup and `mongot` logs described in `docker/mongodb/README.md`.
+2. Inspect the MongoDB startup and `mongot` logs.
 3. Confirm that both `wiki_pages_vector` and `wiki_pages_text` exist for the configured collection prefix.
 4. For auto-embedding, use a MongoDB Atlas Model API key with an `al-` prefix. A direct Voyage `pa-` key is not accepted by the local `mongot` path.
 5. Start Atlas Local preview with `VOYAGE_API_KEY` already set; it enables auto-embedding at container startup.
 
 Native `$rerank` is optional. If the server rejects that stage, `packages/wiki-engine/src/wiki-search.ts` retries without reranking. A failure after that retry returns no search results, so inspect the underlying search-index availability rather than treating an empty array as proof that no page matches.
 
-See [Hybrid retrieval](features--hybrid-retrieval) and the [wiki search and governance package guide](packages--wiki-engine--search-and-governance) for the complete retrieval path.
-
-## Diagnose web build and deployment failures
+### Debug web build and deployment failures
 
 Use the package-local commands to isolate the web application:
 
@@ -76,30 +155,20 @@ bun run --cwd apps/web test
 bun run --cwd apps/web test:e2e
 ```
 
-The type check runs Next.js type generation before TypeScript. The build transpiles `@mdbrain/client` and traces files from the monorepo root as configured in `apps/web/next.config.ts`.
-
-For the Cloudflare path:
-
-```bash
-bun run web:preview
-bun run web:deploy
-```
-
-Both commands build the OpenNext worker. Preview then starts Wrangler locally; deploy publishes through OpenNext. `apps/web/wrangler.jsonc` expects `.open-next/worker.js`, serves `.open-next/assets`, and names the Worker `mdbrain`. If preview or deploy cannot find those paths, inspect the OpenNext build step before changing Wrangler bindings.
-
-Set `MDBRAIN_WEB_STATIC_EXPORT=true` only when you intend a Next.js static export. That setting changes `output` to `export` and disables Next.js image optimization in `apps/web/next.config.ts`; it is not the normal OpenNext Worker build.
-
 Browser tests expect port 3040. If Playwright cannot start its server, check for an existing process on `http://127.0.0.1:3040` and run the package build separately to distinguish a Next.js compilation failure from a browser-test failure.
 
 ## Failure lookup
 
 | Symptom | Check | Next action |
 | --- | --- | --- |
-| `/health` passes and `/ready` returns 503 | The `dependencies` field in the response | Follow the named Memongo or wiki section above. |
+| `/health` passes and `/ready` returns 503 | The `dependencies` field in the response | Follow the Memongo or wiki section above. |
 | `INCOMPATIBLE_CONTRACT` | Memongo `/openapi.json` version and canonical digest | Restore the pinned service version or perform the contract review and capture workflow. |
+| `MemongoHttpError` with a dependency tag | The named lane (`contract`, `retrieval`, `control`, `embedding`, `vector`) | Verify the corresponding Memongo endpoint and credentials. |
+| `WikiDuplicateSlugError` | Duplicate slug in the create or update input | Remove or rename the duplicate before retrying. |
+| `Document failed validation` on wiki insert | Optional fields set to `undefined` instead of absent | Use conditional spreads; see [Patterns and conventions](how-to-contribute--patterns-and-conventions). |
 | Wiki ping works but readiness fails | Transaction support on the configured MongoDB topology | Use a replica set or sharded cluster. |
 | Wiki search returns an empty result for known content | `mongot`, search indexes, and the Atlas model key | Restore the full search stack and allow indexes to initialize. |
 | Vitest passes but web interaction is broken | `apps/web/e2e/showcase.e2e.ts` | Run `bun run --cwd apps/web test:e2e` on desktop and mobile projects. |
-| Root build fails only in the web workspace | `apps/web` type generation and Next.js build output | Run the package-local check and build commands to expose the first web error. |
+| Secrets appear in logs | Error messages not routed through `redactSensitiveText` | Use `formatErrorMessage` or `formatUncaughtError` from `packages/lib/src/errors.ts`. |
 
-See the [API application](apps--api), [web application](apps--web), and [Context delivery](features--context-delivery) for the boundaries behind these checks.
+See the [API application](apps--api), [web application](apps--web), and [Context delivery](features--context-delivery) for the boundaries behind these checks. For environment variables, see [Configuration](reference--configuration). For trust boundaries, see [Security](security).

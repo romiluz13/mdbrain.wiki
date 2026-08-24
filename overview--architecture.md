@@ -81,6 +81,10 @@ stateDiagram-v2
 
 The implementation has more explicit states than this summary diagram; `MEMORY_DELIVERY_STATES` in `packages/wiki-engine/src/memory-delivery.ts` is the source of truth.
 
+## Authorization
+
+`apps/api/src/principal.ts` maps bearer tokens to `ApiPrincipal` objects carrying subject ID, groups, roles, departments, trust tier, allowed agent IDs, allowed scopes, and capabilities. `apps/api/src/app.ts` derives the requested scope and capability from each request and rejects conflicting or unauthorized inputs before dispatch. Scoped API keys (`MDBRAIN_API_SCOPED_KEYS`) provide per-agent token policies that override the admin key.
+
 ## Deployable units
 
 | Unit | Runtime | Main source |

@@ -6,106 +6,98 @@ Active contributors: Rom Iluz
 
 Context delivery turns durable memory into bounded, inspectable inputs for an agent and records new conversations with replay-safe receipts. The active slate, discovery projection, and context bundle are computed by the remote Memongo runtime; this repository owns their HTTP contracts, adapters, consumers, and the durable ledger that can promote a confirmed write into the governed wiki.
 
-For package boundaries, see [memory bridge](packages--memory-bridge), [client](packages--client), and [wiki engine](packages--wiki-engine). The [API](api) and [security model](security) cover the public and trust boundaries.
+See the [memory bridge package](packages--memory-bridge), the [client package](packages--client), and the [wiki engine package](packages--wiki-engine) for package boundaries. The [API](api) and [security model](security) cover the public and trust boundaries.
 
-## Directory layout
+## Key abstractions
 
-```text
-packages/memory-bridge/src/
-├── mdbrain-bridge.ts             # Typed active-slate, projection, and bundle adapters
-├── memongo-gateway-contract.ts   # Remote operation and response validation
-└── memongo-http-client.ts        # Authenticated, version-checked HTTP transport
-apps/api/src/
-├── routes/v1.ts                  # Context and write routes
-├── memory-delivery-runtime.ts    # Durable dispatch, receipt, promotion, reconciliation
-└── server.ts                     # Starts the delivery reconciler
-packages/wiki-engine/src/
-└── memory-delivery.ts            # Delivery-intent state machine and ledger
-packages/client/src/
-├── client.ts                     # Public response models and HTTP methods
-└── types.ts                      # Context request and promotion inputs
-```
+| Abstraction | Source | Role |
+| --- | --- | --- |
+| `MemoryDeliveryIntent` | `packages/wiki-engine/src/memory-delivery.ts` | Durable ledger entry tracking one write operation from recording to promotion |
+| `MemoryDeliveryState` | `packages/wiki-engine/src/memory-delivery.ts` | Nine-state lifecycle for a delivery intent |
+| `MemoryPromotionPolicy` | `packages/wiki-engine/src/memory-delivery.ts` | `none` or `wiki` — whether a confirmed write should create a wiki page |
+| `MemoryWriteReceipt` | `apps/api/src/memory-delivery-runtime.ts` | Receipt with `eventId` and `chunkCreated` returned by Memongo |
+| `MemoryWikiPromotion` | `apps/api/src/memory-delivery-runtime.ts` | Promotion plan: a deterministic key and a wiki mutation callback |
+| `buildMemoryDeliveryOperationId` | `apps/api/src/memory-delivery-runtime.ts` | SHA-256-derived operation ID from principal, scope, operation, and idempotency key |
 
 ## Read surfaces
 
 | Surface | Input focus | Output |
 | --- | --- | --- |
-| Active slate | Agent, scope, scope reference, item cap | Highest-salience active items plus truncation, partial, kind, and source counts |
+| Active slate | Agent, scope, scope reference, item cap | Highest-salience active items plus truncation and source counts |
 | Discovery projection | Projection kind, optional query and time range | A synthesized brief with sections and source evidence |
-| Context bundle | Query, session, token budget, section caps, optional projection/profile, mode | Rendered prompt context plus structured sections, trust, token, truncation, and path metadata |
+| Context bundle | Query, session, token budget, section caps, mode | Rendered prompt context plus structured sections, trust, and token metadata |
 
-`MdbrainBridgeActiveSlate`, `MdbrainBridgeDiscoveryProjection`, and `MdbrainBridgeContextBundle` in `packages/memory-bridge/src/mdbrain-bridge.ts` document the response shapes that the adapter expects from Memongo. The gateway validators in `packages/memory-bridge/src/memongo-gateway-contract.ts` reject incompatible envelopes before they reach the API.
+The context bundle endpoint at `POST /v1/context-bundle`, mapped by `buildContextBundle` in `packages/client/src/client.ts`, assembles token-budgeted sections. A bundle may contain active-slate, query-evidence, summary, recent-events, discovery-projection, and profile sections. It reports per-section token estimates and partial or truncated status, while top-level metadata records the token budget, paths executed, sections included, and aggregate trust. `wake-up` mode asks for a compact session-start projection; `full` mode can use the latest user query.
 
-Discovery projections support `entity-brief`, `topic-brief`, `what-changed`, and `contradiction-report`. Entity and topic briefs require a query at the API boundary in `apps/api/src/routes/v1.ts`; change and contradiction projections can be driven by scope and time range.
-
-A context bundle may contain active-slate, query-evidence, summary, recent-events, discovery-projection, and profile sections. It reports per-section token estimates and partial or truncated status, while top-level metadata records the token budget, paths executed, sections included, and aggregate trust. `wake-up` mode asks for a compact session-start projection; `full` mode can use the latest user query.
-
-## Context request flow
-
-```mermaid
-sequenceDiagram
-    participant Agent
-    participant Adapter as Client, MCP, or middleware
-    participant API as Mdbrain API
-    participant Bridge as Memory bridge
-    participant Memongo as Remote Memongo
-
-    Agent->>Adapter: Request slate, projection, or bundle
-    Adapter->>API: Scoped HTTP request
-    API->>API: Validate principal, scope, and shape
-    API->>Bridge: Typed bridge call
-    Bridge->>Memongo: Versioned gateway operation
-    Memongo-->>Bridge: Context plus metadata
-    Bridge->>Bridge: Validate response contract
-    Bridge-->>API: Typed result
-    API-->>Agent: JSON or rendered bundle consumer
-```
-
-The bridge checks the remote OpenAPI version and canonical SHA-256 before operations through `packages/memory-bridge/src/memongo-http-client.ts`. It sends tenant credentials, enforces deadlines, and classifies errors by retryability and whether a write was definitely applied. The local repository does not implement active-slate ranking or bundle assembly; those algorithms are behind the Memongo HTTP contract.
+Discovery projections support `entity-brief`, `topic-brief`, `what-changed`, and `contradiction-report`. Entity and topic briefs require a query at the API boundary; change and contradiction projections can be driven by scope and time range.
 
 ## Trust metadata
 
-`MdbrainContextBundleSectionItem` in `packages/client/src/client.ts` carries trust beside individual evidence. Its dimensions are score, confidence, exactness, freshness, contradiction state, scope match, provenance density, source diversity, and explanatory factors. Bundle-level `trustSummary` aggregates the top and average scores, confidence distribution, contradiction and stale counts, exact matches, and source diversity.
+Bundle section items carry trust beside individual evidence. The dimensions include score, confidence, exactness, freshness, contradiction state, scope match, provenance density, source diversity, and explanatory factors. Bundle-level `trustSummary` aggregates the top and average scores, confidence distribution, contradiction and stale counts, exact matches, and source diversity. This metadata lets an agent distinguish a relevant item from a usable one. The rendered string is convenient for prompt injection, while the parallel structured sections retain paths, canonical IDs, timestamps, scope, source event IDs, and trust details for inspection.
 
-This metadata lets an agent distinguish a relevant item from a usable one. The rendered string is convenient for prompt injection, while the parallel structured sections retain paths, canonical IDs, timestamps, scope, source event IDs, and trust details for inspection.
-
-## Durable writes and receipts
-
-`POST /v1/add` and `POST /v1/write-event` require an `Idempotency-Key` in `apps/api/src/routes/v1.ts`. The API derives an operation ID from the principal, scope pair, operation, and idempotency key, then records an intent before dispatching to Memongo.
+## Delivery intent state machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> recorded
     recorded --> delivering
     retryable --> delivering
-    outcome_unknown --> delivering
+    outcome-unknown --> delivering
     delivering --> confirmed: receipt, no promotion
-    delivering --> promotion_pending: receipt, wiki promotion
-    promotion_pending --> promoted: wiki transaction succeeds
+    delivering --> promotion-pending: receipt, wiki promotion
+    promotion-pending --> promoted: wiki transaction succeeds
     delivering --> retryable: known not applied, retryable
-    delivering --> outcome_unknown: outcome uncertain
+    delivering --> outcome-unknown: outcome uncertain
     delivering --> conflict: idempotency conflict
-    delivering --> dead_letter: permanent failure
-    promotion_pending --> dead_letter: promotion attempts exhausted
+    delivering --> dead-letter: permanent failure
+    outcome-unknown --> dead-letter: reconciliation exhausted
+    retryable --> dead-letter: max delivery attempts
+    promotion-pending --> dead-letter: promotion attempts exhausted
+    confirmed --> [*]
+    promoted --> [*]
+    dead-letter --> [*]
+    conflict --> [*]
 ```
 
-The concrete state spelling is `outcome-unknown` and `promotion-pending` in `packages/wiki-engine/src/memory-delivery.ts`. A successful remote write produces a small receipt with `eventId` and `chunkCreated`. Replaying the same operation returns the stored receipt; changing the payload or authority dimensions under the same operation records the conflicting fields and produces a conflict instead.
+The nine states are defined in `MEMORY_DELIVERY_STATES` in `packages/wiki-engine/src/memory-delivery.ts`: `recorded`, `delivering`, `retryable`, `outcome-unknown`, `confirmed`, `promotion-pending`, `promoted`, `dead-letter`, and `conflict`.
 
-`apps/api/src/memory-delivery-runtime.ts` classifies failed dispatches as retryable, outcome-unknown, dead-letter, or conflict. `apps/api/src/server.ts` starts a reconciler, which retries due states with bounded attempts and exponential delay. Active dispatch leases can age into outcome-unknown so a crashed process does not leave an intent claimed forever.
+`recordMemoryDeliveryIntent` is the entry point. It computes a SHA-256 payload fingerprint, checks for an existing intent with the same operation ID, and either inserts a new intent or returns the stored one. If an existing intent has a different payload fingerprint, idempotency key, promotion policy, operation, principal, agent, scope, or scopeRef, it records the conflicting fields, increments `replayConflictCount`, and returns a conflict. A clean replay returns the stored intent with `replayed: true` and `conflict: false`.
 
-## Optional wiki promotion
+`beginMemoryDelivery` transitions from `recorded`, `retryable`, or `outcome-unknown` to `delivering`. It handles stale dispatch leases: if an intent has been `delivering` for more than 30 seconds without a receipt, it is recovered to `outcome-unknown` with `DISPATCH_LEASE_EXPIRED`. After 3 reconciliation attempts in `outcome-unknown`, the intent moves to `dead-letter`. After 5 delivery attempts in `retryable`, the same thing happens.
 
-A caller can set `promotionPolicy: "wiki"` and supply `wikiPromotion.page` on a memory write. `buildMemoryWikiPromotion` in `apps/api/src/memory-delivery-runtime.ts` requires the page to use the same scope pair as the memory event, validates page kind and trust tier, requires OKF frontmatter, and requires at least one stable claim. Changing trust or permissions still requires the principal's `change-permissions` capability.
+`confirmMemoryDelivery` transitions from `delivering` to `confirmed` (no promotion) or `promotion-pending` (wiki promotion), storing the receipt and timestamp.
 
-Promotion cannot run until Memongo has returned a confirmed receipt. The transaction then appends the receipt's event ID to every promoted claim as `event` evidence and `derivedFrom` provenance, creates the page, records a wiki mutation intent, and marks the delivery `promoted`. A deterministic promotion key makes replay a no-op and detects a mismatched replay. See [Governed wiki](features--governed-wiki) for how the resulting claims are checked and stored.
+`failMemoryDelivery` classifies the failure: idempotency conflicts go to `conflict`, uncertain outcomes go to `outcome-unknown`, retryable errors go to `retryable`, and permanent failures go to `dead-letter`.
+
+## Receipt-gated wiki promotion
+
+A caller can set `promotionPolicy: "wiki"` and supply `wikiPromotion.page` on a memory write. `buildMemoryWikiPromotion` in `apps/api/src/memory-delivery-runtime.ts` validates the promotion request:
+
+- The page must use the same scope and scopeRef as the memory event.
+- The page kind must be one of the six valid kinds; title, slug, summary, and body must be non-empty.
+- The trust tier must be valid and, for non-trusted-persisted contexts, must match the principal's tier unless the principal has `change-permissions`.
+- OKF frontmatter with a `type` field is required.
+- At least one stable claim with an ID and text is required.
+
+Promotion cannot run until Memongo has returned a confirmed receipt. `promoteMemoryDelivery` in `packages/wiki-engine/src/memory-delivery.ts` requires `state === "promotion-pending"` and a stored receipt. The mutation callback appends the receipt's `eventId` to every promoted claim as `event` evidence and `derivedFrom` provenance, creates the wiki page via `createWikiPage`, records a wiki mutation intent, and marks the delivery `promoted`.
+
+A deterministic promotion key (`${operationId}:wiki:${slug}:v1`) makes replay a no-op: if the intent is already `promoted` with the same key, it returns immediately. A mismatched key on a promoted intent throws `MemoryDeliveryConflictError`. `failMemoryPromotion` handles promotion failures: after 3 attempts, the intent moves to `dead-letter`.
+
+## Bounded reconciler and idempotency
+
+`startMemoryDeliveryReconciler` in `apps/api/src/memory-delivery-runtime.ts` runs a background loop with a configurable interval (minimum 1 second, default 5 seconds). Each tick calls `reconcileMemoryDeliveriesOnce`, which lists intents in the five reconcilable states (`recorded`, `delivering`, `retryable`, `outcome-unknown`, `promotion-pending`), checks whether each is due for reconciliation using exponential backoff, and redelivers through `deliverMemoryWrite`.
+
+The reconciler is bounded: it processes up to 20 intents per state per tick, uses exponential retry delay capped at 60 seconds, and reports attempted, completed, and failed counts. A stale `delivering` lease (30 seconds without progress) is recovered to `outcome-unknown` so a crashed process does not leave an intent claimed forever.
+
+Idempotency is enforced at two levels. The operation ID is a SHA-256 digest of the principal subject ID, scope, scopeRef, operation, and idempotency key, so the same write from the same caller always maps to the same ledger entry. The payload fingerprint is a separate SHA-256 over the canonicalized payload, so a replay with different content is detected and recorded as a conflict rather than silently overwriting the original.
 
 ## Integration points
 
 - `packages/client/src/client.ts` exposes `hydrateActiveSlate`, `buildDiscoveryProjection`, `buildContextBundle`, `state`, `add`, and `writeEvent`.
-- `apps/mcp/src/server.ts` exposes active-slate, discovery, bundle, unified-state, and memory-write tools.
+- `apps/mcp/src/server.ts` exposes active-slate, discovery, bundle, unified-state, and memory-write tools. See [Agent integrations](features--agent-integrations).
 - `packages/tools/src/index.ts` exposes a context-bundle AI SDK tool; its Vercel and OpenAI middleware inject the rendered bundle automatically.
-- `apps/web/app/demo/components/context-bundle.tsx` renders representative bundle JSON and trust signals for the product demo.
-- The [agent integrations](features--agent-integrations) page compares these consumption paths.
+- `apps/api/src/server.ts` starts the background delivery reconciler.
+- [Governed wiki](features--governed-wiki) explains how promoted claims are checked, stored, and governed after the wiki transaction.
 
 ## Entry points for modification
 
@@ -115,12 +107,11 @@ Change the public context input and output types in `packages/client/src/types.t
 
 | File | Purpose |
 | --- | --- |
-| `packages/memory-bridge/src/mdbrain-bridge.ts` | Defines and forwards context-delivery operations |
+| `packages/wiki-engine/src/memory-delivery.ts` | Delivery-intent state machine, ledger persistence, and promotion enforcement |
+| `apps/api/src/memory-delivery-runtime.ts` | Orchestrates dispatch, receipt, promotion, reconciliation, and idempotency |
+| `apps/api/src/server.ts` | Starts the background delivery reconciler |
+| `packages/memory-bridge/src/mdbrain-bridge.ts` | Forwards context-delivery operations to Memongo |
 | `packages/memory-bridge/src/memongo-gateway-contract.ts` | Validates remote context and receipt envelopes |
-| `packages/memory-bridge/src/memongo-http-client.ts` | Enforces remote compatibility, credentials, and transport semantics |
+| `packages/client/src/client.ts` | Publishes typed context, trust, and delivery response models |
+| `packages/client/src/types.ts` | Publishes context request and wiki-promotion input types |
 | `apps/api/src/routes/v1.ts` | Validates context requests and requires idempotency on writes |
-| `apps/api/src/memory-delivery-runtime.ts` | Orchestrates dispatch, reconciliation, receipts, and wiki promotion |
-| `apps/api/src/server.ts` | Runs the background delivery reconciler |
-| `packages/wiki-engine/src/memory-delivery.ts` | Persists delivery intents and enforces state transitions |
-| `packages/client/src/client.ts` | Publishes typed context and trust response models |
-| `packages/client/src/types.ts` | Publishes context request and wiki-promotion types |

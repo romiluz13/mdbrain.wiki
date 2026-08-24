@@ -4,109 +4,121 @@ Active contributors: Rom Iluz
 
 ## Purpose
 
-The web application combines a static product site with one live browser-side console. The home, comparison, and retrieval-autopsy routes explain MDBrain with source-backed static data; `/console` constructs `@mdbrain/client` in the browser and calls a configured API.
+`@mdbrain/web` is the Next.js application that hosts the MDBrain marketing site, an interactive retrieval demo, a sourced comparison field guide, and a browser-side console for the live API. It is a private package that depends on `@mdbrain/client` for the console and ships as a Cloudflare Worker through OpenNext.
 
-The application uses the Next.js App Router, React 19, and OpenNext for Cloudflare. System internals belong in [Architecture](overview--architecture), [Packages](../packages/), and [Features](../features/) rather than in the marketing components.
+The API it talks to is covered in [API](apps--api), the client SDK in [TypeScript HTTP client SDK](packages--client), and hosting in [Deployment and CI/CD](deployment).
 
 ## Directory layout
 
 ```text
 apps/web/
 ├── app/
-│   ├── layout.tsx                 global metadata and HTML shell
-│   ├── page.tsx                   Living System Atlas landing page
-│   ├── compare/page.tsx           sourced market field guide
-│   ├── demo/page.tsx              retrieval-autopsy route
-│   ├── demo/components/           interactive demo stages and result views
-│   ├── console/page.tsx           live client-side API console
-│   ├── console/overview.ts        health and OpenAPI summary loader
-│   └── components/                landing-page interactions
-├── lib/marketing/
-│   ├── architecture.ts            architecture and proof-scenario content
-│   ├── comparisons.ts             category and named comparisons
-│   └── demo-scenario.ts           deterministic synthetic demo data
-├── e2e/showcase.e2e.ts
+│   ├── layout.tsx                      Root layout and global metadata
+│   ├── page.tsx                        Marketing landing page
+│   ├── globals.css
+│   ├── landing.module.css
+│   ├── console/
+│   │   ├── page.tsx                    Live API console (client component)
+│   │   └── overview.ts                 Overview loader for health and OpenAPI
+│   ├── compare/
+│   │   ├── page.tsx                    Sourced comparison field guide
+│   │   └── compare.module.css
+│   ├── demo/
+│   │   ├── page.tsx                    Retrieval autopsy demo
+│   │   ├── demo.module.css
+│   │   └── components/
+│   │       ├── retrieval-autopsy.tsx   Guided retrieval walkthrough
+│   │       ├── context-bundle.tsx      Context bundle visual
+│   │       └── result-stack.tsx        Result stack visual
+│   ├── components/
+│   │   ├── system-atlas.tsx            Interactive architecture map
+│   │   └── scenario-explorer.tsx       Accessible proof-scenario tabs
+│   └── lib/marketing/                  Architecture, comparison, and demo data
 ├── next.config.ts
 ├── open-next.config.ts
-└── wrangler.jsonc
+├── wrangler.jsonc
+└── package.json
 ```
-
-## Routes
-
-| Route | Rendering and purpose | Main source |
-| --- | --- | --- |
-| `/` | Static marketing page with an interactive system atlas, proof scenarios, capability comparison, evidence ledger, and quickstart | `apps/web/app/page.tsx` |
-| `/compare` | Static, first-party-sourced field guide comparing company-context, agent-memory, and open-knowledge products | `apps/web/app/compare/page.tsx` |
-| `/demo` | Static shell around a five-stage client-side retrieval autopsy using deterministic synthetic records | `apps/web/app/demo/page.tsx` |
-| `/console` | Client component that accepts API connection settings and runs live health, search, profile, write, and wiki operations | `apps/web/app/console/page.tsx` |
 
 ## Key abstractions
 
-| Abstraction | Path | Responsibility |
+| Abstraction | Source | Responsibility |
 | --- | --- | --- |
-| `RootLayout` | `apps/web/app/layout.tsx` | Sets global metadata, social cards, language, and the root body |
-| `SystemAtlas` | `apps/web/app/components/system-atlas.tsx` | Lets readers inspect six architecture stages from source material to delivered context |
-| `ScenarioExplorer` | `apps/web/app/components/scenario-explorer.tsx` | Presents keyboard-accessible proof-scenario tabs |
-| `RetrievalAutopsy` | `apps/web/app/demo/components/retrieval-autopsy.tsx` | Drives the Ask, Fail, Autopsy, Retrieve, and Trust stages |
-| `ResultStack` | `apps/web/app/demo/components/result-stack.tsx` | Compares unexamined similarity ranking with governed dispositions |
-| `ContextBundle` | `apps/web/app/demo/components/context-bundle.tsx` | Toggles the synthetic result between a human-readable answer and representative JSON |
-| `demoScenario` | `apps/web/lib/marketing/demo-scenario.ts` | Holds the deterministic Northstar Systems corpus, pipeline, answer, and source links |
-| `MdbrainClient` usage | `apps/web/app/console/page.tsx` | Runs live memory and wiki requests from the browser |
-| `loadOverview` | `apps/web/app/console/overview.ts` | Fetches `/health` and `/openapi.json` and counts documented operations |
+| `RootLayout` | `apps/web/app/layout.tsx` | Sets the HTML shell, OpenGraph and Twitter metadata, and site URL from `NEXT_PUBLIC_SITE_URL` |
+| `Home` | `apps/web/app/page.tsx` | Renders the marketing landing with hero, thesis, architecture rail, proof scenarios, MongoDB capabilities, comparison table, evidence ledger, and quickstart |
+| `SystemAtlas` | `apps/web/app/components/system-atlas.tsx` | Interactive SVG map of the six architecture stages with click and focus selection |
+| `ScenarioExplorer` | `apps/web/app/components/scenario-explorer.tsx` | Keyboard-accessible tabbed scenario viewer with arrow and Home/End navigation |
+| `Home` (console) | `apps/web/app/console/page.tsx` | Browser-side console that builds a `MdbrainClient` and runs overview, search, KB, profile, write, and wiki actions |
+| `loadOverview` | `apps/web/app/console/overview.ts` | Fetches `/health` and `/openapi.json` and counts documented paths and operations |
+| `ComparePage` | `apps/web/app/compare/page.tsx` | Renders the sourced field guide across three comparison categories |
+| `DemoPage` | `apps/web/app/demo/page.tsx` | Renders the retrieval autopsy with a verdict table and the `RetrievalAutopsy` component |
 
-## Static story and live console
+## How it works
 
-The marketing routes keep their claims in typed modules under `apps/web/lib/marketing/`. `apps/web/lib/marketing/architecture.ts` supplies the six-stage system narrative and five proof scenarios. `apps/web/lib/marketing/comparisons.ts` supplies the capability matrix and dated first-party comparison links. `apps/web/lib/marketing/demo-scenario.ts` explicitly labels the autopsy as synthetic and links each represented capability to source code.
-
-The `/console` route is different: `apps/web/app/console/page.tsx` is a client component. It creates a new `MdbrainClient` when the entered base URL or API key changes, then calls search, knowledge-base search, profile, add, wiki-get, or wiki-lint operations. Health and OpenAPI requests use browser `fetch` through `loadOverview`.
+The app has two kinds of routes: static marketing and documentation content, and one live console that calls the API from the browser.
 
 ```mermaid
 graph LR
-    StaticData["lib/marketing/*.ts"] --> Home["/"]
-    StaticData --> Compare["/compare"]
-    StaticData --> Demo["/demo"]
-    Demo --> Controls["client-side stage controls"]
-    Console["/console"] -->|MdbrainClient and fetch| API["apps/api"]
+    subgraph Static routes
+        Landing["/"] --> Atlas[SystemAtlas]
+        Landing --> Scenarios[ScenarioExplorer]
+        Landing --> Comparison["/compare"]
+        Demo["/demo"] --> Autopsy[RetrievalAutopsy]
+    end
+    subgraph Live console
+        Console["/console"] --> Client["@mdbrain/client"]
+        Console --> Overview["loadOverview"]
+    end
+    Client -->|HTTP| API["apps/api"]
+    Overview -->|fetch| API
 ```
 
-The API key entered in `/console` remains React component state and is attached as a bearer header to browser requests. It is not a server-side secret store, so deployed consoles need an API CORS policy and an operational decision about whether browser-held credentials are acceptable. See [API](../api/) and [Deployment](../deployment/).
+### Marketing landing
 
-## Build and deployment
+`apps/web/app/page.tsx` composes the landing page from data modules in `apps/web/app/lib/marketing/`. It opens with a hero pairing a copy block with `SystemAtlas`, then a thesis section framing four fragmentation problems (retrieval without history, memory without governance, graphs without evidence, wikis without recall). The architecture section renders the six stages as a rail, each linking to its source. A proof section uses `ScenarioExplorer` to walk through executable scenarios that link to repository tests. A MongoDB capabilities section explains `$vectorSearch`, `$search`, `$rankFusion`, `$graphLookup`, transactions, and the document model. A comparison table and an evidence ledger (distinguishing `IMPLEMENTED`, `RUNTIME-GATED`, and `EXTERNAL` claims) close the page before a quickstart terminal block.
 
-`apps/web/next.config.ts` enables a fully static export only when `MDBRAIN_WEB_STATIC_EXPORT=true`; images become unoptimized in that mode. Otherwise, `apps/web/open-next.config.ts` and `apps/web/wrangler.jsonc` package the Next.js application as a Cloudflare Worker with an assets binding and self-reference service binding.
+### System atlas
 
-`NEXT_PUBLIC_SITE_URL` controls the metadata base in `apps/web/app/layout.tsx`. `NEXT_PUBLIC_MDBRAIN_API_URL` controls the console's default API URL in `apps/web/app/console/page.tsx`, which otherwise falls back to `http://127.0.0.1:3847`.
+`apps/web/app/components/system-atlas.tsx` renders an SVG with six positioned nodes — `sources`, `api`, `wiki`, `memory`, `mongodb`, and `context` — connected by concentric circles and a hexagonal path. Clicking or focusing a node updates an `aria-live` detail panel with the stage's title, description, capability, and source link. It is a client component that holds the active stage in local state.
+
+### Comparison field guide
+
+`apps/web/app/compare/page.tsx` groups named comparisons into three categories — Company context, Agent memory, and Open knowledge — and for each product states where it is stronger and where MDBrain is different, with a first-party source link and verification date. A method aside declares first-party sources, public architecture scope, and a differences-not-parity posture. A closing boundary section acknowledges that MDBrain is a blueprint rather than a managed product.
+
+### Retrieval autopsy demo
+
+`apps/web/app/demo/page.tsx` presents a guided synthetic simulation of governed retrieval for coding agents. It loads `demoScenario` from `apps/web/app/lib/marketing/demo-scenario.js` and renders the `RetrievalAutopsy` component from `apps/web/app/demo/components/retrieval-autopsy.tsx`, supported by `context-bundle.tsx` and `result-stack.tsx`. A verdict table contrasts ordinary retrieval (dead page ranked first, buried conflicts, citation only) with MDBrain (superseded page excluded, conflict exposed, inspectable context bundle). The page is explicit that the demo is synthetic with no customer data.
+
+### Live console
+
+`apps/web/app/console/page.tsx` is a client component that instantiates `MdbrainClient` with a configurable base URL and optional API key. It defaults to `NEXT_PUBLIC_MDBRAIN_API_URL` or `http://127.0.0.1:3847`. Six tabs drive actions: overview refreshes health and OpenAPI metrics through `loadOverview`, search and KB run semantic searches, profile synthesizes a profile, write adds a test event, and wiki fetches a page by slug or lists pages. Results render in a JSON output panel. `apps/web/app/console/overview.ts` counts OpenAPI paths and HTTP operations from the `/openapi.json` response.
 
 ## Integration points
 
-- `@mdbrain/client` powers only the live console; static routes do not require a running API.
-- The home and demo content link to `apps/api/`, `packages/wiki-engine/`, and `packages/memory-bridge/` source as evidence.
-- OpenNext and Wrangler provide the Cloudflare build and deployment path described in [Deployment](../deployment/).
-- The API surface used by `/console` is documented in [API](../api/).
-- Product capabilities shown in the demos are explained under [Features](../features/).
+- `apps/web/package.json` depends on `@mdbrain/client` (workspace), `next` 15, `react` 19, and `gsap` for animation. Dev runs on port 3040.
+- `apps/web/next.config.ts` transpiles `@mdbrain/client`, supports a static export when `MDBRAIN_WEB_STATIC_EXPORT=true`, and aliases `.js` imports to `.ts`/`.tsx` so workspace TypeScript packages resolve in the Next.js webpack config.
+- The console calls [API](apps--api) directly from the browser; the API's CORS setting (`MDBRAIN_API_CORS_ORIGINS`) must include the console origin.
+- Deployment uses OpenNext for Cloudflare: `apps/web/open-next.config.ts` calls `defineCloudflareConfig()`, and `apps/web/wrangler.jsonc` targets a worker named `mdbrain` with `nodejs_compat` and `global_fetch_strictly_public` flags, an `ASSETS` binding, and a self-reference service binding. See [Deployment and CI/CD](deployment).
+- Tests use Vitest for units and Playwright with `@axe-core/playwright` for end-to-end accessibility checks.
 
 ## Entry points for modification
 
-Change route composition in the matching `apps/web/app/**/page.tsx` file. Put reusable static claims in `apps/web/lib/marketing/`, interactive behavior in a client component under `apps/web/app/components/` or `apps/web/app/demo/components/`, and visual rules in the route's CSS module.
-
-For a new live console action, add the typed client method first, then wire it in `apps/web/app/console/page.tsx`. Keep synthetic marketing examples separate from live API responses and preserve their disclosure.
+Change marketing content in `apps/web/app/page.tsx` and the data modules under `apps/web/app/lib/marketing/`. Adjust the architecture visualization in `apps/web/app/components/system-atlas.tsx`, proof scenarios in `apps/web/app/components/scenario-explorer.tsx`, and the demo in `apps/web/app/demo/`. Console behavior lives in `apps/web/app/console/page.tsx` and `apps/web/app/console/overview.ts`. Deployment configuration is split between `apps/web/next.config.ts`, `apps/web/open-next.config.ts`, and `apps/web/wrangler.jsonc`.
 
 ## Key source files
 
 | File | Purpose |
 | --- | --- |
-| `apps/web/app/layout.tsx` | Global layout and social metadata |
-| `apps/web/app/page.tsx` | Main static marketing route |
-| `apps/web/app/compare/page.tsx` | Sourced comparison route |
-| `apps/web/app/demo/page.tsx` | Retrieval-autopsy page shell |
-| `apps/web/app/demo/components/retrieval-autopsy.tsx` | Interactive demo state machine |
-| `apps/web/app/demo/components/result-stack.tsx` | Evidence ranking and disposition display |
-| `apps/web/app/demo/components/context-bundle.tsx` | Human and JSON views of delivered context |
-| `apps/web/app/console/page.tsx` | Browser-side live operations console |
-| `apps/web/app/console/overview.ts` | Health and OpenAPI summary loading |
-| `apps/web/lib/marketing/architecture.ts` | Architecture-stage and proof-scenario content |
-| `apps/web/lib/marketing/comparisons.ts` | Comparison content and citations |
-| `apps/web/lib/marketing/demo-scenario.ts` | Synthetic retrieval demo fixture |
-| `apps/web/next.config.ts` | Next.js and optional static-export settings |
-| `apps/web/wrangler.jsonc` | OpenNext Worker, assets, service binding, and observability settings |
-| `apps/web/e2e/showcase.e2e.ts` | End-to-end showcase coverage |
+| `apps/web/app/layout.tsx` | Root layout, global metadata, and site URL |
+| `apps/web/app/page.tsx` | Marketing landing page |
+| `apps/web/app/components/system-atlas.tsx` | Interactive six-stage architecture map |
+| `apps/web/app/components/scenario-explorer.tsx` | Keyboard-accessible proof-scenario tabs |
+| `apps/web/app/console/page.tsx` | Browser-side live API console |
+| `apps/web/app/console/overview.ts` | Health and OpenAPI overview loader |
+| `apps/web/app/compare/page.tsx` | Sourced comparison field guide |
+| `apps/web/app/demo/page.tsx` | Retrieval autopsy demo |
+| `apps/web/app/demo/components/retrieval-autopsy.tsx` | Guided retrieval walkthrough component |
+| `apps/web/next.config.ts` | Next.js configuration and static export toggle |
+| `apps/web/open-next.config.ts` | OpenNext Cloudflare configuration |
+| `apps/web/wrangler.jsonc` | Cloudflare Worker deployment configuration |
+| `apps/web/package.json` | Dependencies and scripts |

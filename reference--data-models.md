@@ -1,124 +1,227 @@
 # Data models
 
-MDBrain's data contracts span MongoDB wiki records, the remote memory boundary, client responses, and server-owned authorization state. This page summarizes the principal shapes; use the named TypeScript source and MongoDB validator for field-level changes.
+MDBrain's data contracts span MongoDB wiki records, the remote memory boundary, and client-facing request and response types. This page summarizes the principal shapes; use the named TypeScript source and MongoDB validator for field-level changes.
 
-## Shared scope and lifecycle vocabulary
+## Collections
 
-Memory and wiki records use the scopes `session`, `user`, `agent`, `workspace`, `tenant`, and `global`. A `scopeRef` identifies the concrete member of that scope. `packages/lib/src/types.memory.ts` defines `MemoryScope`, while `packages/wiki-engine/src/wiki-schema.ts` applies the same values to validated wiki collections.
+`packages/wiki-engine/src/wiki-schema.ts` defines four MongoDB collections, each prefixed with `MDBRAIN_WIKI_COLLECTION_PREFIX` (default `mdbrain_`). All collections use `$jsonSchema` validators with `validationLevel: "moderate"` and `validationAction: "error"`.
 
-Memory lifecycle state is `active`, `invalidated`, or `conflicted`. Wiki page state is separate: `active`, `superseded`, or `draft`.
+| Collection | Purpose | Key index |
+| --- | --- | --- |
+| `wiki_pages` | Current wiki page documents (Layer 2 synthesis) | Unique compound: `{ slug, scope, scopeRef }` |
+| `wiki_revisions` | Full-content snapshots, one per edit | Unique compound: `{ pageSlug, scope, scopeRef, revision }` |
+| `wiki_mutation_intents` | Audit trail of authorized write intents | Unique: `{ operationId }` |
+| `memory_delivery_intents` | Outbox-style durable delivery and promotion state machine | Unique: `{ operationId }` |
 
-## Wiki page
+`ensureWikiSchema` in `packages/wiki-engine/src/wiki-schema.ts` creates collections, applies validators, creates standard indexes, and creates search indexes in one idempotent call.
 
-`WikiPageInput`, `WikiPage`, and the API-safe `WikiPageView` are defined in `packages/wiki-engine/src/wiki-bridge.ts`. MongoDB validation and indexes are defined in `packages/wiki-engine/src/wiki-schema.ts`.
+## wiki_pages document
 
-| Area | Fields and behavior |
+The `WIKI_PAGES_SCHEMA` validator requires the core identity, content, scope, trust, lifecycle, and timestamp fields. Optional fields are listed but not required.
+
+### Identity and content
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | enum | Yes | Page kind: `entity`, `concept`, `synthesis`, `source`, `report`, `procedure`. |
+| `title` | string | Yes | Display title. |
+| `slug` | string | Yes | URL-safe ID, unique per scope. Maps to the OKF conceptId. |
+| `aliases` | array\<string\> | No | Alternate names for text-index lookup. |
+| `summary` | string | Yes | One-paragraph dense summary. |
+| `body` | string | Yes | Full markdown body, browsable by humans and agents. |
+| `frontmatter` | object | Yes | OKF frontmatter. Requires `type`; supports `title`, `description`, `resource`, `tags`, `timestamp`, `entityTypes`, `privacyTier`, `migratedFrom`, `status` (draft, stable, deprecated), `generated`, `verified`, `stale_after`, and `sources`. |
+| `entityId` | string | No | Graph backbone node reference. |
+| `okfConceptId` | string | No | File path in the OKF bundle (e.g., `tables/users`). |
+| `okfBundleId` | string | No | OKF bundle identifier. |
+
+### Claims
+
+Each entry in the `claims` array carries governance metadata modeled on openclaw `WikiClaim` and arXiv provenance.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Claim identifier. |
+| `text` | string | Yes | Claim statement. |
+| `status` | enum | Yes | `active`, `superseded`, `contradicted`, or `disputed`. |
+| `confidence` | number (0–1) | No | Confidence score. |
+| `evidence` | array | No | Evidence entries. Each requires `kind` (`file`, `url`, `event`, `api`, `manual`, `agent`) and `sourceId`; supports `path`, `lines`, `weight`, `confidence`, `privacyTier`, and `note`. |
+| `writerAgent` | object | No | Agent that wrote the claim. Requires `id` and `name`; optional `runId`. |
+| `derivedFrom` | array\<string\> | No | Provenance chain of source claim or event IDs. |
+| `supersedesClaimId` | string | No | Temporal supersession link. |
+| `validFrom` | date | No | Claim validity start. |
+| `validTo` | date | No | Claim validity end. |
+| `updatedAt` | date | Yes | Last update timestamp. |
+| `sourceMemId` | string | No | Migration provenance from a structured memory entry. |
+
+### Knowledge graph
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `questions` | array | No | Open questions. Each requires `id`, `text`, `status` (`open`, `answered`), and `createdAt`; optional `answeredByClaimId`. |
+| `relationships` | array | No | Cross-page links. Each requires `targetPageSlug`, `targetTitle`, and `kind` (e.g., `works_at`, `uses`, `depends_on`); optional `weight`, `confidence`, `evidenceKind`, `privacyTier`. |
+| `personCard` | object \| null | No | Person entity card. Supports `canonicalId`, `handles`, `socials`, `emails`, `timezone`, `lane`, `askFor`, `avoidAskingFor`, `bestUsedFor`, `notEnoughFor`. |
+| `contradictions` | array | No | Cross-page contradiction records. Each requires `id`, `claimIds` (min 2), `detectedAt`, and `resolution` (`unresolved`, `newest_wins`, `authority_wins`, `human_escalation`); optional `resolvedBy`, `resolvedAt`, `note`. |
+| `backlinks` | array | No | Auto-generated inbound links. Each requires `sourcePageSlug` and `sourceTitle`; optional `context`. |
+| `transcludes` | array\<string\> | No | Auto-computed slugs embedded via `{{page:slug}}` markers in the body. |
+
+### Governance
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scope` | enum | Yes | `session`, `user`, `agent`, `workspace`, `tenant`, or `global`. |
+| `scopeRef` | string | Yes | Resolved concrete namespace for the scope. |
+| `trustTier` | enum | Yes | `restricted`, `standard`, or `admin`. |
+| `permissions` | object | No | Access control. Supports `allowedSubjects`, `allowedGroups`, `allowedRoles`, `allowedDepartments`, and `privacyTier` (`public`, `internal`, `confidential`, `restricted`). |
+
+### Lifecycle and maintenance
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `state` | enum | Yes | `active`, `superseded`, or `draft`. |
+| `revision` | number (min 1) | Yes | Monotonic revision counter. New pages start at 1. |
+| `validFrom` | date | Yes | Page validity start. |
+| `validTo` | date | No | Page validity end. Set on soft deletion. |
+| `freshness` | enum | Yes | `fresh`, `stale`, or `unknown`. |
+| `maintenanceHash` | string | No | Content hash for git-diff detection. |
+| `lastMaintainedAt` | date | No | Last maintenance timestamp. |
+| `lastMaintenanceSource` | enum | No | `git-diff`, `dreamer`, `manual`, or `api`. |
+| `supersedes` | string | No | Page ID this page supersedes. |
+| `supersededBy` | string | No | Page ID that supersedes this one. |
+| `createdAt` | date | Yes | Creation timestamp. |
+| `updatedAt` | date | Yes | Last update timestamp. |
+
+### Provenance and retrieval
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `provenance` | object | No | Free-form provenance record. |
+| `sourceAgent` | object | No | Agent that sourced the page. Requires `id` and `name`; optional `runId`. |
+| `sourceEventIds` | array\<string\> | No | Source event identifiers. |
+| `sourceReliability` | number (0–1) | No | Source reliability score. |
+| `embedding` | array | No | Vector embedding, auto-generated by Atlas via Voyage AI. |
+| `text` | string | No | Concatenated title + summary + body for Atlas auto-embedding. |
+
+## wiki_revisions snapshot
+
+The `WIKI_REVISIONS_SCHEMA` stores a full-content snapshot for every create, update, and delete edit. This mirrors MediaWiki's "every edit is a revision" model rather than storing only current state plus a diff.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `pageSlug` | string | Yes | Slug of the page this revision belongs to. |
+| `scope` | enum | Yes | Same scope vocabulary as wiki_pages. |
+| `scopeRef` | string | Yes | Resolved scope namespace. |
+| `revision` | number (min 1) | Yes | Revision number. Matches the page's `revision` at the time of the edit. |
+| `editKind` | enum | Yes | `create`, `update`, or `delete`. |
+| `editor` | object | No | Editor identity. Supports `id`, `name`, and `runId`. |
+| `snapshot` | object | Yes | Full page state as of this revision. Deliberately not re-validated against `WIKI_PAGES_SCHEMA` since it is a point-in-time snapshot. |
+| `createdAt` | date | Yes | Snapshot timestamp. |
+
+## wiki_mutation_intents
+
+The `WIKI_MUTATION_INTENTS_SCHEMA` records authorized write intents for audit.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operationId` | string | Yes | Unique operation identifier. |
+| `kind` | enum | Yes | `create`, `update`, `soft-delete`, `hard-delete`, or `okf-import`. |
+| `pageSlug` | string | Yes | Target page slug. |
+| `scope` | enum | Yes | Scope vocabulary. |
+| `scopeRef` | string | Yes | Resolved scope namespace. |
+| `principalSubjectId` | string | Yes | Authenticated principal who initiated the write. |
+| `payloadFingerprint` | string | Yes | SHA-256 hash of the request payload. Pattern: `^[a-f0-9]{64}$`. |
+| `state` | enum | Yes | Currently `recorded`. |
+| `createdAt` | date | Yes | Creation timestamp. |
+| `updatedAt` | date | Yes | Last update timestamp. |
+
+## memory_delivery_intents
+
+The `MEMORY_DELIVERY_INTENTS_SCHEMA` drives the durable delivery state machine. Memory writes that request wiki promotion use this outbox-like record to track dispatch, confirmation, and promotion.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operationId` | string | Yes | Unique operation identifier. |
+| `operation` | enum | Yes | `add` or `write-event`. |
+| `idempotencyKey` | string | Yes | Idempotency key for the Memongo request. |
+| `payloadFingerprint` | string | Yes | SHA-256 hash. Pattern: `^[a-f0-9]{64}$`. |
+| `payload` | object | Yes | Original request payload. |
+| `principalSubjectId` | string | Yes | Authenticated principal. |
+| `agentId` | string | Yes | Agent identity. |
+| `scope` | enum | Yes | Scope vocabulary. |
+| `scopeRef` | string | Yes | Resolved scope namespace. |
+| `promotionPolicy` | enum | Yes | `none` or `wiki`. |
+| `state` | enum | Yes | `recorded`, `delivering`, `retryable`, `outcome-unknown`, `confirmed`, `promotion-pending`, `promoted`, `dead-letter`, or `conflict`. |
+| `attempts` | number (min 0) | Yes | Delivery attempt count. |
+| `reconciliationAttempts` | number (min 0) | Yes | Reconciler-driven attempt count. |
+| `promotionAttempts` | number (min 0) | Yes | Wiki promotion attempt count. |
+| `receipt` | object | No | Memongo delivery receipt. |
+| `promotionKey` | string | No | Wiki promotion transaction key. |
+| `lastErrorCode` | string | No | Last error code from delivery or promotion. |
+| `dispatchStartedAt` | date | No | Dispatch start timestamp. |
+| `confirmedAt` | date | No | Memory receipt confirmation timestamp. |
+| `promotedAt` | date | No | Wiki promotion completion timestamp. |
+| `replayConflictCount` | number (min 1) | No | Count of replay conflicts detected. |
+| `replayConflictFields` | array | No | Fields that conflicted on replay. Values from: `payloadFingerprint`, `idempotencyKey`, `promotionPolicy`, `operation`, `principalSubjectId`, `agentId`, `scope`, `scopeRef`. |
+| `lastReplayConflictAt` | date | No | Last replay conflict timestamp. |
+| `createdAt` | date | Yes | Creation timestamp. |
+| `updatedAt` | date | Yes | Last update timestamp. |
+
+The reconciler in `apps/api/src/memory-delivery-runtime.ts` retries eligible intents with the original idempotency key. Wiki promotion occurs only after a memory receipt confirms delivery.
+
+## Memory contract types
+
+`packages/memory-bridge/src/memory-contract-types.ts` defines the types exchanged across the Memongo HTTP boundary.
+
+### Stable handles
+
+Every `MemoryStableHandle` contains `id`, `agentId`, `scope`, `scopeRef`, `revision`, lifecycle `state`, and optional `validFrom`, `validTo`, `updatedAt`. A family discriminator splits into two variants:
+
+| Family | Discriminator data |
 | --- | --- |
-| Identity | `kind`, `title`, `slug`, optional `aliases`, optional `entityId`, optional `okfConceptId`, and optional `okfBundleId`. The allowed kinds are `entity`, `concept`, `synthesis`, `source`, `report`, and `procedure`. A compound unique index makes `slug` unique within `scope` and `scopeRef`. |
-| Content | `summary`, Markdown `body`, and `frontmatter`. Frontmatter requires `type` and can preserve titles, descriptions, canonical resources, tags, timestamps, entity types, privacy, migration provenance, maintenance hashes, OKF status, generation or verification records, staleness, and sources. |
-| Knowledge | `claims`, `questions`, `relationships`, optional `personCard`, computed `backlinks`, and parsed `transcludes`. Claims carry status, confidence, evidence, provenance, writer identity, derivation, supersession, and validity dates. |
-| Governance | `scope`, `scopeRef`, `trustTier`, and optional subject, group, role, department, and privacy permissions. Trust tiers are `restricted`, `standard`, and `admin`; privacy tiers are `public`, `internal`, `confidential`, and `restricted`. |
-| Lifecycle | `state`, monotonic `revision`, `validFrom`, optional `validTo`, `freshness`, maintenance metadata, `createdAt`, and `updatedAt`. New pages start at revision `1`, state `active`, and freshness `fresh`. Soft deletion changes the state to `superseded` and sets `validTo`; hard deletion removes the current page. |
-| Retrieval | Optional `embedding` stores a caller-generated vector. `text` concatenates title, summary, and body for Atlas auto-embedding. `WikiPageView` omits both fields and serializes dates as ISO strings. |
+| `structured` | `{ type: string, key: string }` |
+| `procedure` | `{ procedureId: string }` |
 
-The validator requires the core identity, content, scope, trust, lifecycle, and timestamp fields. It runs with `validationLevel: "moderate"` and `validationAction: "error"`. Current-page records live in the prefixed `wiki_pages` collection. Full snapshots for create, update, and delete revisions live in `wiki_revisions`; each `(pageSlug, scope, scopeRef, revision)` tuple is unique.
+### Lifecycle entries
 
-## Governance context
+`MemoryLifecycleItem` pairs a handle with family-specific data:
 
-`GovernanceContext` in `packages/wiki-engine/src/wiki-governance.ts` describes the requester for every governed wiki read.
-
-| Field | Meaning |
+| Family | Data fields |
 | --- | --- |
-| `scope`, `scopeRef` | Required operating boundary. Current governance filters require an exact pair, including for administrators. |
-| `trustTier` | `restricted`, `standard`, or `admin`. Administrators bypass page permission filters but not the exact scope filter. |
-| `subjectId` | Optional stable, server-derived identity used by `permissions.allowedSubjects`. |
-| `groups` | Optional namespaced, server-derived groups used by `permissions.allowedGroups`. |
-| `roles`, `departments` | Optional values matched against page permission arrays. |
-| `capabilities` | Optional server-derived operation permissions carried into governance-aware operations. |
-| `agentId` | Optional agent identity for audit context. |
+| `structured` | `StructuredMemoryEntry` minus partition fields. The entry's `type` union spans `decision`, `preference`, `person`, `todo`, `fact`, `project`, `architecture`, `contact`, `milestone`, `problem`, `emotional`, `identity`, `instruction`, and `custom`. It carries `key`, `value`, optional `context`, `confidence`, `source`, `tags`, `salience` (critical, high, normal, low), `temporalScope` (ongoing, bounded, permanent, transient), `provenance`, `sourceEventIds`, `sourceReliability`, `sourceAgent`, `reviewAt`, `lastConfirmedAt`, and an optional `artifact`. |
+| `procedure` | `ProcedureEntry` minus partition fields. Contains `procedureId`, `name`, `steps`, optional `intentTags`, `triggerQueries`, `successSignals`, `confidence`, `provenance`, `sourceEventIds`, and `sourceAgent`. Lifecycle responses may add `successCount`, `failCount`, `lastSuccessAt`, and `lastFailureAt`. |
 
-For non-administrators, a page is visible when it has no effective restrictions, has `public` or `internal` privacy, or explicitly permits the requester's subject, group, role, or department. `GovernanceContext` is a wiki-engine input; the API derives it from the authenticated [`ApiPrincipal`](#api-principal) rather than trusting client-supplied authority.
+### Memory artifacts
 
-## Memory stable handles and lifecycle entries
+`MemoryArtifact` represents a reusable code or config artifact attached to a structured memory entry. Its `type` is `solution`, `formula`, `command`, `config`, or `snippet`, with a `title` and `content`.
 
-`packages/memory-bridge/src/memory-contract-types.ts` defines stable handles and lifecycle records returned through the Memongo boundary.
+### Lifecycle state
 
-Every `MemoryStableHandle` contains:
+`MemoryLifecycleState` is `active`, `invalidated`, or `conflicted`. This is separate from wiki page state (`active`, `superseded`, `draft`).
 
-- `id`, `agentId`, `scope`, and `scopeRef` for stable identity and partitioning.
-- `revision` and lifecycle `state`.
-- Optional `validFrom`, `validTo`, and `updatedAt` timestamps.
-- A family discriminator. Structured handles use `family: "structured"` plus `{ type, key }`; procedure handles use `family: "procedure"` plus `{ procedureId }`.
+`MemoryLifecycleHistoryEntry` extends `MemoryLifecycleItem` with `historyKind` (`revision` or `current`) and optional `supersededAt`.
 
-`MemoryLifecycleItem` pairs the handle with family-specific data:
+## Client-facing types
 
-| Family | Data |
-| --- | --- |
-| `structured` | A `StructuredMemoryEntry` without duplicate partition fields. The entry can represent decisions, preferences, people, todos, facts, projects, architecture, contacts, milestones, problems, emotional context, identity, instructions, or custom values. It can carry confidence, source, tags, salience, temporal scope, provenance, source events, review dates, reliability, source-agent identity, and an artifact. |
-| `procedure` | A `ProcedureEntry` without duplicate partition fields. It contains a procedure ID, name, steps, optional intent and trigger terms, success signals, confidence, provenance, source events, and source-agent identity. Lifecycle responses may add success and failure counts and timestamps. |
+`packages/client/src/types.ts` defines the request and response shapes consumed by `@mdbrain/client`, `apps/mcp`, `apps/web`, and external applications. These types mirror the memory contract types but use string dates instead of `Date` objects.
 
-`MemoryLifecycleHistoryEntry` adds `historyKind: "revision" | "current"` and optional `supersededAt`. Patch types intentionally allow only mutable family data; stable identity and partition fields are not patchable.
+### Memory operations
 
-## Context bundle
+`MdbrainAddInput` is the primary write request. It requires `content` and `idempotencyKey`, and optionally carries `agentId`, `sessionId`, `scope`, `scopeRef`, `promotionPolicy` (`none` or `wiki`), `entityContext`, `customId`, `metadata`, and a `wikiPromotion` payload.
 
-`MdbrainContextBundleInput` is defined in `packages/client/src/types.ts`. `MdbrainContextBundleResponse` and `MdbrainContextBundleSectionItem` are defined in `packages/client/src/client.ts`. The bridge-side equivalent in `packages/memory-bridge/src/mdbrain-bridge.ts` uses `Date` values before HTTP serialization.
+`MdbrainSearchInput` requires `query` and optionally carries `limit`, `agentId`, `minScore`, `sessionKey`, `scope`, and `scopeRef`.
 
-### Request
+`SearchConfig` tunes retrieval behavior with a `recipe` (`fast`, `hybrid`, `deep`, `temporal`, `chain-of-thought`), `recallProfile` (`latency`, `balanced`, `proof`), `maxResults`, `searchMode` (`auto`, `direct`, `agentic`), `maxPasses`, `sourcePreference`, `timeRange`, `fusionMethod`, `hybridMode`, and other knobs.
 
-The request can select `agentId`, query text, `scope`, `scopeRef`, `sessionId`, a token budget, per-section item limits, discovery projection and kind, profile inclusion, and a preset or explicit time range. `mode` is `full` by default or `wake-up` for a compact session-start projection.
+### Wiki promotion
 
-### Response
+`MdbrainWikiPromotion` carries a `page` object with `kind`, `title`, `slug`, `summary`, `body`, `frontmatter` (requiring `type`), `claims`, `scope`, `scopeRef`, `trustTier`, and optional `permissions`. The claim shape in the client type is simpler than the MongoDB validator: each claim has `id`, `text`, optional `confidence`, `evidence`, and `derivedFrom`.
 
-| Area | Fields |
-| --- | --- |
-| Identity | `agentId`, optional `query`, `scope`, `scopeRef`, and optional `sessionId`. |
-| Prompt output | `rendered`, a prompt-ready string assembled from the included sections. |
-| Sections | Ordered entries of kind `active-slate`, `query-evidence`, `summary`, `recent-events`, `discovery-projection`, or `profile`. Each section has a title, optional summary, items, estimated token count, and `truncated` or `partial` flags. |
-| Items | Title and summary, with optional path, source, canonical ID, timestamp, scope, scope reference, source event IDs, metadata, and trust assessment. |
-| Trust | Score, confidence, exactness, freshness, contradiction state, scope match, provenance density, source diversity, and explanatory factors. |
-| Metadata | Token budget and estimated use, partial and truncation state, executed paths, included sections, and optional aggregate trust summary. |
-| Time | `builtAt`, serialized as an ISO string by the client-facing contract. |
+### Lifecycle mirrors
 
-## Memory delivery intent
+The client re-exports lifecycle types with a `Mdbrain` prefix and string dates: `MdbrainStableHandle`, `MdbrainLifecycleItem`, `MdbrainLifecycleStructuredData`, `MdbrainLifecycleProcedureData`, `MdbrainLifecycleState`, `MdbrainLifecycleFamily`, and `MdbrainLifecycleHistoryKind`.
 
-`MemoryDeliveryIntent` and its transitions are defined in `packages/wiki-engine/src/memory-delivery.ts`; `packages/wiki-engine/src/wiki-schema.ts` validates the persisted collection.
+## See also
 
-A delivery intent durably coordinates an API memory write and optional wiki promotion:
-
-| Area | Fields |
-| --- | --- |
-| Operation | Unique `operationId`, operation `add` or `write-event`, `idempotencyKey`, original `payload`, and canonical SHA-256 `payloadFingerprint`. |
-| Authority and partition | `principalSubjectId`, `agentId`, `scope`, and `scopeRef`. |
-| Promotion | `promotionPolicy` is `none` or `wiki`; optional `promotionKey`, `promotionAttempts`, and `promotedAt` track promotion. |
-| Delivery | `state`, `attempts`, `reconciliationAttempts`, optional receipt and error code, dispatch, confirmation, and update timestamps. |
-| Replay audit | Optional conflict count, conflict fields, and last conflict timestamp record attempts to reuse an operation ID with different immutable input. |
-
-The state set is `recorded`, `delivering`, `retryable`, `outcome-unknown`, `confirmed`, `promotion-pending`, `promoted`, `dead-letter`, and `conflict`. A unique `operationId` index provides idempotency. Exact replays return the existing intent; changed payload or identity fields are recorded as replay conflicts.
-
-Records live in the prefixed `memory_delivery_intents` collection. An index on `(state, updatedAt)` supports reconciliation, and `(scope, scopeRef, createdAt)` supports scoped audit listing.
-
-## Wiki mutation intent
-
-`WikiMutationIntent` is defined in `packages/wiki-engine/src/wiki-mutation-intents.ts` and validated in `packages/wiki-engine/src/wiki-schema.ts`.
-
-Each record contains `operationId`, mutation `kind`, `pageSlug`, `scope`, `scopeRef`, `principalSubjectId`, a canonical SHA-256 `payloadFingerprint`, fixed state `recorded`, and creation or update timestamps. Mutation kinds are `create`, `update`, `soft-delete`, `hard-delete`, and `okf-import`.
-
-Records live in the prefixed `wiki_mutation_intents` collection. `operationId` is unique, and `(state, updatedAt)` is indexed. The intent records who authorized a mutation and which canonical payload was requested; page revision snapshots are stored separately in `wiki_revisions`.
-
-## API principal
-
-`ApiPrincipal` and scoped-key parsing are defined in `apps/api/src/principal.ts`. The principal is server-owned authorization state and never contains the bearer token.
-
-| Field | Meaning |
-| --- | --- |
-| `subjectId`, `displayName` | Stable identity and optional human-readable name. |
-| `groups`, `roles`, `departments` | Membership attributes used by wiki permissions. |
-| `trustTier` | `restricted`, `standard`, or `admin`. |
-| `allowedAgentIds` | Exact agent IDs or `*`. |
-| `allowedScopes` | Pairs of a memory scope or `*` and a `scopeRef` or `*`. A request must satisfy one complete pair. |
-| `capabilities` | Any of `read`, `write`, `administer`, `change-permissions`, `hard-delete`, `export`, and `manage-connectors`. |
-| `identityState`, `identityValidUntil` | `active`, `stale`, or `unknown`, plus an optional expiry date-time. Non-active and expired identities are rejected. |
-
-The administrator principal has wildcard agent and scope grants, admin trust, and every capability. The unauthenticated development principal retains wildcard grants and all capabilities but uses standard trust. Scoped-key principals default to standard trust and `read` plus `write`, then narrow authority according to the configured policy.
-
-See [Configuration](reference--configuration) for principal policy input and [API](api) for the routes that consume these models.
+- [Configuration](reference--configuration) for the variables that configure these collections and services.
+- [Architecture](overview--architecture) for how data flows through the system.
+- [Packages](packages) for where each type is defined and consumed.
+- [Security](security) for governance and trust-tier enforcement.

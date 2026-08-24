@@ -26,7 +26,7 @@
 
 ---
 
-### [Applications](apps)
+### [Apps](apps)
   - [API](apps--api)
   - [MCP](apps--mcp)
   - [Web](apps--web)
@@ -43,9 +43,9 @@
     - [Maintenance and integrity](packages--wiki-engine--maintenance-and-integrity)
     - [OKF and connectors](packages--wiki-engine--okf-and-connectors)
     - [Delivery intents](packages--wiki-engine--delivery-intents)
-  - [TypeScript client](packages--client)
-  - [AI SDK tools and middleware](packages--tools)
-  - [Shared library](packages--lib)
+  - [Client](packages--client)
+  - [Tools](packages--tools)
+  - [Lib](packages--lib)
 
 ---
 
@@ -57,9 +57,9 @@
 
 ---
 
-### [HTTP API](api)
-  - [Memory and context API](api--memory)
-  - [Wiki API](api--wiki)
+### [API](api)
+  - [Memory endpoints](api--memory)
+  - [Wiki endpoints](api--wiki)
   - [MCP tools](api--mcp)
 
 ---

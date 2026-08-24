@@ -4,108 +4,97 @@ Active contributors: Rom Iluz
 
 ## Purpose
 
-The docs application is MDBrain's static Mintlify site. Its MDX pages cover setup, concepts, integration policy, MCP usage, configuration, open-source boundaries, and a compact HTTP endpoint overview.
+`@mdbrain/docs` is the Mintlify documentation site for MDBrain. It publishes conceptual, setup, integration, and HTTP API documentation as MDX, configured through a single `docs.json`. The build runs repository integrity and validation scripts rather than compiling code.
 
-The site explains the public product surface but does not implement runtime behavior. Follow links to [Applications](apps), [Packages](../packages/), [Features](../features/), [API](../api/), and [Deployment](../deployment/) when implementation detail is needed.
+It documents the applications in [API](apps--api), [MCP](apps--mcp), and [Web](apps--web), the packages under [Governed wiki engine](packages--wiki-engine) and [Pinned Memongo HTTP gateway](packages--memory-bridge), and the endpoint contracts in [HTTP and MCP API surface](api).
 
 ## Directory layout
 
 ```text
 apps/docs/
-├── docs.json
-├── introduction.mdx
-├── quickstart.mdx
+├── docs.json              Mintlify site configuration
+├── introduction.mdx       Product overview and memory taxonomy
+├── quickstart.mdx         Local setup, add/search loop, and common endpoints
+├── package.json           Mintlify dev and validation scripts
 ├── api/
-│   └── overview.mdx
+│   └── overview.mdx       HTTP API reference
 ├── concepts/
-│   ├── framework.mdx
-│   ├── memory-taxonomy.mdx
-│   ├── memory.mdx
-│   └── architecture.mdx
-├── guides/
-│   ├── company-brain.mdx
-│   ├── writeback-policy.mdx
-│   ├── adapters.mdx
-│   ├── cli-memory.mdx
-│   ├── memory-config.mdx
-│   └── open-source.mdx
-├── logo/
-├── favicon.png
-└── package.json
+│   ├── framework.mdx      Company Brain framework contract
+│   ├── memory-taxonomy.mdx Memory type taxonomy
+│   ├── memory.mdx         Memory storage and retrieval concepts
+│   └── architecture.mdx   Packages and data flow
+└── guides/
+    ├── company-brain.mdx  Applying MDBrain across apps, agents, and teams
+    ├── writeback-policy.mdx Writeback and promotion policy
+    ├── adapters.mdx       Connecting MCP clients and AI apps safely
+    ├── cli-memory.mdx     Exposing memory to MCP-compatible clients
+    ├── memory-config.mdx  Memory configuration
+    └── open-source.mdx    Supported open-source map
 ```
 
 ## Key abstractions
 
-| Abstraction | Path | Responsibility |
+| Abstraction | Source | Responsibility |
 | --- | --- | --- |
-| Mintlify site configuration | `apps/docs/docs.json` | Sets branding, navigation tabs, page groups, redirects, icons, and theme |
-| Introduction | `apps/docs/introduction.mdx` | Defines MDBrain's public framing and links readers into the main guides |
-| Quickstart | `apps/docs/quickstart.mdx` | Walks through MongoDB, Memongo, API startup, verification, and an add/search loop |
-| Framework contract | `apps/docs/concepts/framework.mdx` | Defines operations, scopes, safety, and the Company Brain model |
-| Memory taxonomy | `apps/docs/concepts/memory-taxonomy.mdx` | Maps memory types, operation intent, retrieval lanes, provenance, and scope |
-| Adapter contract | `apps/docs/guides/adapters.mdx` | Defines thin, read-first integration behavior and client-specific MCP guidance |
-| Writeback policy | `apps/docs/guides/writeback-policy.mdx` | Separates safe reads from explicit writes, corrections, and invalidation |
-| Docs integrity checker | `scripts/check-docs-integrity.mjs` | Verifies configured pages, assets, redirects, and internal links |
-| Mintlify validation wrapper | `scripts/validate-mintlify-build.mjs` | Runs `mintlify validate` and fails on known runtime-error text even if the command exits successfully |
+| `docs.json` | `apps/docs/docs.json` | Defines branding, colors, icons, navbar, navigation tabs and groups, redirects, theme, and styling |
+| Navigation tabs | `apps/docs/docs.json` | Organizes pages into a Documentation tab (Getting Started and Guides anchors) and an API Reference tab (Endpoints anchor) |
+| `introduction.mdx` | `apps/docs/introduction.mdx` | Frames MDBrain as a MongoDB-native Company Brain memory framework and links to concepts and guides |
+| `quickstart.mdx` | `apps/docs/quickstart.mdx` | Walks through cloning, starting the database and API, and the add/search loop with TypeScript and cURL examples |
+| Integrity check | `scripts/check-docs-integrity.mjs` | Build script that validates the documentation |
+| Mintlify validation | `scripts/validate-mintlify-build.mjs` | Validates the Mintlify configuration |
 
-## Navigation and content flow
+## How it works
 
-`apps/docs/docs.json` defines two top-level tabs:
+Mintlify renders the MDX files into a hosted documentation site driven by `apps/docs/docs.json`. The configuration sets the site name to "Mdbrain | MongoDB-native AI Memory", a green palette (`#00684A` dark, `#00ED64` light), Lucide icons, a GitHub navbar link, and a `mint` theme with breadcrumb eyebrows. A non-permanent redirect sends `/` to `/introduction`.
 
-- **Documentation** groups the introduction and quickstart, concepts, Company Brain guides, MCP guidance, and configuration.
-- **API Reference** links to `apps/docs/api/overview.mdx`.
-
-The root redirects to `/introduction`. Each page carries MDX frontmatter for its title, description, and icon, then uses Mintlify components such as `Card`, `CardGroup`, and `Tabs` where useful.
+Navigation is organized into two tabs:
 
 ```mermaid
 graph TD
-    Config["apps/docs/docs.json"] --> Intro["introduction.mdx"]
-    Config --> Quickstart["quickstart.mdx"]
-    Config --> Concepts["concepts/*.mdx"]
-    Config --> Guides["guides/*.mdx"]
-    Config --> API["api/overview.mdx"]
-    Integrity["scripts/check-docs-integrity.mjs"] -->|checks pages, assets, links| Config
-    Validator["scripts/validate-mintlify-build.mjs"] -->|runs Mintlify validation| Config
+    Docs["apps/docs/docs.json"] --> Tab1["Documentation tab"]
+    Docs --> Tab2["API Reference tab"]
+    Tab1 --> GS["Getting Started anchor"]
+    GS --> Overview["Overview group: introduction, quickstart"]
+    GS --> Concepts["Concepts group: framework, memory-taxonomy, memory, architecture"]
+    Tab1 --> Guides["Guides anchor"]
+    Guides --> CB["Company Brain: company-brain, writeback-policy, adapters"]
+    Guides --> MCP["MCP: cli-memory"]
+    Guides --> Cfg["Configuration: memory-config, open-source"]
+    Tab2 --> Endpoints["Endpoints anchor"]
+    Endpoints --> MemApi["Memory API: api/overview"]
 ```
 
-## Build checks
+The introduction frames the product as a MongoDB-native Company Brain memory framework and lists what it stores: episodic events, semantic facts, procedural playbooks, workspace knowledge, and provenance. It emphasizes that integrations are read by default and that writes require explicit intent, and it scopes benchmark evidence to selected MemPalace retrieval-lane results only.
 
-The `build` script in `apps/docs/package.json` runs `scripts/check-docs-integrity.mjs`. That script traverses every MDX file, checks that navigation and redirect destinations exist, verifies logo and favicon paths, validates local Markdown and `href` links, and writes `apps/docs/.turbo/docs-integrity.txt`.
-
-The separate `validate:mintlify` script runs `scripts/validate-mintlify-build.mjs`. Besides honoring the Mintlify process exit status, the wrapper rejects known runtime error messages so documentation validation cannot report a false success.
+The quickstart covers prerequisites (Node 20+, Bun 1.2+, Docker, a compatible Memongo 2.0.1 deployment), starting the local MongoDB stack, configuring environment variables, and booting the API at `http://127.0.0.1:3847`. It verifies with `/health` and `/ready`, then shows the add/search loop in both TypeScript (via `@mdbrain/client`) and cURL. It also documents the optional operator console (`apps/web` on port 3040) and the MCP server, plus a common endpoints table.
 
 ## Integration points
 
-- `apps/docs/quickstart.mdx` connects the local MongoDB, Memongo, API, web, and MCP startup paths.
-- `apps/docs/concepts/architecture.mdx` summarizes application and package boundaries; the deeper design is in [Architecture](overview--architecture).
-- `apps/docs/api/overview.mdx` is the reader-oriented endpoint summary. The generated contract and route details belong in [API](../api/).
-- `apps/docs/guides/cli-memory.mdx` and `apps/docs/guides/adapters.mdx` describe the [MCP application](apps--mcp).
-- `apps/docs/guides/memory-config.mdx` documents runtime variables whose deployment context is covered in [Deployment](../deployment/).
-- `apps/docs/guides/open-source.mdx` maps public applications, packages, Docker support, workflows, and release scripts.
+- `apps/docs/package.json` depends on Mintlify (`mintlify@^4.2.112`) and runs `mintlify dev` on port 3003.
+- The build script (`scripts/check-docs-integrity.mjs`) and validation script (`scripts/validate-mintlify-build.mjs`) live at the repository root and run as `bun run build` and `bun run validate:mintlify`.
+- MDX pages link to the same GitHub repository, the same endpoints documented in [HTTP and MCP API surface](api), and the same applications covered in [API](apps--api), [MCP](apps--mcp), and [Web](apps--web).
+- The quickstart assumes the local stack from [Deployment and CI/CD](deployment) and the runtime boundaries in [System architecture and request flows](overview--architecture).
 
 ## Entry points for modification
 
-Edit the matching MDX page for prose or examples, and update `apps/docs/docs.json` whenever a page is added, moved, or removed from navigation. Keep conceptual docs aligned with [Features](../features/) and package pages rather than reproducing implementation internals.
-
-Run the package build after link or navigation changes, and run Mintlify validation before release. When an API route changes, update `apps/docs/api/overview.mdx` together with the executable route and OpenAPI contract.
+Change site branding, navigation, or redirects in `apps/docs/docs.json`. Add or edit conceptual content under `apps/docs/concepts/`, guides under `apps/docs/guides/`, and API reference in `apps/docs/api/overview.mdx`. Update `apps/docs/introduction.mdx` and `apps/docs/quickstart.mdx` when the product pitch or setup steps change. When a new page is added, register it in the `navigation` section of `docs.json` so it appears in the sidebar, and keep the common endpoints table in the quickstart aligned with the OpenAPI spec.
 
 ## Key source files
 
 | File | Purpose |
 | --- | --- |
-| `apps/docs/docs.json` | Mintlify branding and navigation |
-| `apps/docs/introduction.mdx` | Product introduction and primary links |
-| `apps/docs/quickstart.mdx` | Local setup and first add/search example |
-| `apps/docs/api/overview.mdx` | Human-readable HTTP endpoint overview |
-| `apps/docs/concepts/architecture.mdx` | Runtime and package boundary summary |
+| `apps/docs/docs.json` | Mintlify site configuration and navigation |
+| `apps/docs/introduction.mdx` | Product overview and memory taxonomy |
+| `apps/docs/quickstart.mdx` | Local setup and add/search loop |
+| `apps/docs/api/overview.mdx` | HTTP API reference |
 | `apps/docs/concepts/framework.mdx` | Company Brain framework contract |
-| `apps/docs/concepts/memory-taxonomy.mdx` | Canonical memory types and operations |
-| `apps/docs/concepts/memory.mdx` | MongoDB storage and retrieval concepts |
-| `apps/docs/guides/company-brain.mdx` | Adoption and scope guidance |
-| `apps/docs/guides/writeback-policy.mdx` | Read-first and explicit-write policy |
-| `apps/docs/guides/adapters.mdx` | Adapter rules and client templates |
-| `apps/docs/guides/cli-memory.mdx` | MCP startup and primary tool guidance |
-| `apps/docs/guides/memory-config.mdx` | Runtime environment variables |
-| `apps/docs/guides/open-source.mdx` | Public repository support map |
-| `scripts/check-docs-integrity.mjs` | Docs structure and local-link validation |
-| `scripts/validate-mintlify-build.mjs` | Mintlify validation release gate |
+| `apps/docs/concepts/memory-taxonomy.mdx` | Memory type taxonomy |
+| `apps/docs/concepts/memory.mdx` | Memory storage and retrieval concepts |
+| `apps/docs/concepts/architecture.mdx` | Packages and data flow |
+| `apps/docs/guides/company-brain.mdx` | Applying MDBrain across apps, agents, and teams |
+| `apps/docs/guides/writeback-policy.mdx` | Writeback and promotion policy |
+| `apps/docs/guides/adapters.mdx` | Connecting MCP clients and AI apps safely |
+| `apps/docs/guides/cli-memory.mdx` | Exposing memory to MCP-compatible clients |
+| `apps/docs/guides/memory-config.mdx` | Memory configuration |
+| `apps/docs/guides/open-source.mdx` | Supported open-source map |
+| `apps/docs/package.json` | Mintlify dev and validation scripts |

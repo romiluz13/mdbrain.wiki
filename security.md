@@ -1,5 +1,7 @@
 # Security
 
+Active contributors: Rom Iluz
+
 MDBrain's security model has four principal boundaries: callers authenticate to the MDBrain API, the API uses separate credentials for Memongo and the wiki database, governance filters every wiki read, and filesystem operations are restricted to configured roots. Security depends on preserving those boundaries during deployment.
 
 ## Trust boundaries
@@ -175,6 +177,12 @@ Redaction is pattern-based, not a general data-loss-prevention system. Do not pu
 
 The web console in `apps/web/app/console/page.tsx` stores the entered MDBrain key in React state and sends it from the browser. It is not a server-side secret store. Prefer narrow, short-lived scoped keys for browser use.
 
+## Provider key resolution and rotation
+
+`packages/lib/src/auth.ts` resolves LLM provider API keys from environment variables using provider-specific mappings (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`, and others), falling back to generic `<PROVIDER>_API_KEY` and `MDBRAIN_<PROVIDER>_API_KEY` patterns. `requireApiKey` throws with the expected variable name when no key is present. `ApiKeyRotation` provides round-robin key rotation for providers configured with a comma-separated `<PROVIDER>_API_KEYS` list, distributing load and limiting the blast radius of a single revoked key.
+
+`packages/lib/src/secrets.ts` normalizes secret inputs that can be either a plain string or a `{ secretRef: "ENV_VAR" }` object. The resolver reads the referenced environment variable at runtime rather than embedding the value in configuration. `sanitizeSecretString` strips newlines and trims whitespace to prevent injection through multiline values. This pattern keeps secrets out of serialized configuration and ties them to the deployment environment.
+
 ## CORS and rate limiting
 
 `apps/api/src/app.ts` applies CORS to all paths. Set `MDBRAIN_API_CORS_ORIGINS` to a comma-separated allowlist for a deployed browser console. If it is unset, the application invokes Hono's default CORS policy rather than a deployment-specific allowlist.
@@ -223,4 +231,20 @@ The check is not a general secret scanner. Review packed files and repository ch
 - Review a new Memongo contract capture before changing the pinned version or digest.
 - Publish only from a reviewed release commit with successful CI and npm provenance.
 
-See [Deployment](deployment) for runtime setup, [Architecture](overview--architecture) for the service topology, [API](apps--api) for middleware and route behavior, and [Memory bridge](packages--memory-bridge) for the upstream contract.
+## Key source files
+
+| File | Role |
+| --- | --- |
+| `apps/api/src/principal.ts` | Principal model, scoped API key parsing, authorization |
+| `apps/api/src/app.ts` | Bearer auth, rate limiting, CORS, content-type enforcement, production refusal |
+| `packages/lib/src/auth.ts` | Provider API key resolution and round-robin rotation |
+| `packages/lib/src/ssrf.ts` | SSRF guards: private IP, hostname, DNS resolution checks |
+| `packages/lib/src/redact.ts` | Secret pattern redaction for error output and logs |
+| `packages/lib/src/secrets.ts` | Secret reference resolution and string sanitization |
+| `packages/memory-bridge/src/memongo-http-client.ts` | Contract verification, URL validation, credential separation |
+| `packages/wiki-engine/src/filesystem-containment.ts` | Path traversal and symlink containment for exports |
+| `packages/wiki-engine/src/wiki-governance.ts` | Scope, trust tier, and permission governance for wiki reads |
+| `.env.example` | Environment variable inventory for local development |
+| `SECURITY.md` | Vulnerability reporting and disclosure policy |
+
+See [Deployment](deployment) for runtime setup, [Architecture](overview--architecture) for the service topology, [API](apps--api) for middleware and route behavior, [Memory bridge](packages--memory-bridge) for the upstream contract, [Configuration](reference--configuration) for the full environment variable reference, and [Coding patterns](how-to-contribute--patterns-and-conventions) for convention guidance.

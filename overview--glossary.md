@@ -6,7 +6,7 @@ MDBrain uses a small set of terms consistently across its API, packages, and sto
 | --- | --- | --- |
 | Active slate | A bounded set of currently useful memory items prepared for an agent. | `packages/memory-bridge/src/mdbrain-bridge.ts` |
 | Agent ID | Logical identity used to partition memory operations. It defaults to `MDBRAIN_AGENT_ID` or `main` in the bridge. | `packages/memory-bridge/src/mdbrain-bridge.ts` |
-| Backlink | A reverse edge derived from another page’s relationship target. Superseded pages are excluded. | `packages/wiki-engine/src/wiki-backlinks.ts` |
+| Backlink | A reverse edge derived from another page's relationship target. Superseded pages are excluded. | `packages/wiki-engine/src/wiki-backlinks.ts` |
 | Context bundle | Prompt-ready, token-budgeted memory sections plus provenance and trust metadata. | `packages/client/src/client.ts` |
 | Contradiction | A claim pair detected as conflicting and stored for resolution rather than silently discarded. | `packages/wiki-engine/src/wiki-contradictions.ts` |
 | Delivery intent | Durable record of a memory write and optional wiki promotion. | `packages/wiki-engine/src/memory-delivery.ts` |

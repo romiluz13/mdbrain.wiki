@@ -1,5 +1,7 @@
 # Deployment
 
+Active contributors: Rom Iluz
+
 MDBrain deploys as an API in front of two separately owned data services: a Memongo HTTP service for memory and a transaction-capable MongoDB deployment for the wiki. The MCP process, web application, and documentation site are separate runtimes that depend on the API or static source.
 
 ## Runtime topology
@@ -108,7 +110,7 @@ The main deployment variables are:
 | `MDBRAIN_DELIVERY_RECONCILE_MS` | No | Durable delivery reconciliation interval; defaults to 5,000 ms |
 | `MDBRAIN_OKF_ALLOWED_ROOTS` | For OKF filesystem use | Comma-separated roots allowed for OKF import and export |
 
-Production transport to Memongo must use HTTPS. `packages/memory-bridge/src/memongo-http-client.ts` rejects credentials embedded in the URL, disables redirects, and permits plain HTTP only for loopback when `MEMONGO_ALLOW_INSECURE_LOCAL=1`.
+Production transport to Memongo must use HTTPS. `packages/memory-bridge/src/memongo-http-client.ts` rejects credentials embedded in the URL, disables redirects, and permits plain HTTP only for loopback when `MEMONGO_ALLOW_INSECURE_LOCAL=1`. Terminate TLS at the service or a trusted ingress, and do not enable `MEMONGO_ALLOW_INSECURE_LOCAL` outside local development. Configure the orchestrator readiness probe to `GET /ready`, not `/health` — `GET /ready` verifies the pinned Memongo contract and a non-mutating tenant retrieval, while `GET /health` only confirms process liveness. See `docs/platform/self-host.md` for the self-hosting checklist.
 
 Configure browser and edge behavior explicitly:
 
@@ -226,12 +228,14 @@ bun run test
 Then run integrated checks against live dependencies:
 
 ```bash
+bun run mongodb:cluster-preflight
 bun run proof-pack
 bun run memory-eval
 bun run agent-smoke
+bun run stress-test
 ```
 
-`scripts/proof-pack.ts` checks health, readiness, required OpenAPI paths, writes, retrieval, active state, context, and profile behavior. It writes test memory under generated agent and session identifiers, so run it against an isolated validation tenant or an approved canary. A JSON artifact is written only when `MDBRAIN_PROOF_ARTIFACT_DIR` is set or a local `proof-artifacts/` directory already exists.
+`scripts/proof-pack.ts` checks health, readiness, required OpenAPI paths, writes, retrieval, active state, context, and profile behavior. It writes test memory under generated agent and session identifiers, so run it against an isolated validation tenant or an approved canary. A JSON artifact is written only when `MDBRAIN_PROOF_ARTIFACT_DIR` is set or a local `proof-artifacts/` directory already exists. `scripts/mongodb-cluster-preflight.ts` verifies that the wiki MongoDB target supports transactions before promoting. `scripts/stress-test.ts` applies concurrent load to exercise delivery, retrieval, and reconciliation under contention. Run both against an isolated validation environment.
 
 Do not promote a release when contract compatibility, transaction support, scope isolation, idempotency replay, delivery reconciliation, promotion, or redaction checks fail. The complete gate list is in `docs/platform/PRODUCTION-READY.md` and `docs/platform/validation-pack.md`.
 
@@ -252,7 +256,9 @@ The cohort order is `@mdbrain/lib`, `@mdbrain/wiki-engine`, `@mdbrain/memory-bri
 
 `scripts/check-publishability.ts` verifies package metadata, built `dist` entry points, README inclusion, the absence of source/tests/`tsconfig.json` from tarballs, exact sibling cohort versions, and clean installation and import from packed tarballs. The publish workflow itself does not run lint or type checking, so require the CI workflow on the release commit.
 
-`.github/workflows/droid-wiki-refresh.yml` runs on pushes to `main` and `factory/use-grove-wiki`. It installs Factory Droid, configures a custom Grove GLM 5.2 model through `GROVE_API_KEY`, and runs the `/wiki` command to regenerate and upload the repository wiki to the GitHub Wiki tab. The workflow uses `FACTORY_API_KEY` and `GITHUB_TOKEN` secrets, writes with `contents: write` permission, and has a 60-minute timeout. It does not run the application test or build gates.
+## Wiki refresh automation
+
+`.github/workflows/droid-wiki-refresh.yml` runs on every push to `main`. It installs the Factory Droid CLI, configures a Grove GLM 5.2 Fireworks model through a custom provider definition stored in `~/.factory/settings.json`, and invokes `droid exec` with the `/wiki` skill to regenerate the `droid-wiki/` baseline. The workflow commits the refreshed wiki with a bot identity using `GITHUB_TOKEN` and skips Factory Cloud upload and video generation. The model and API keys are supplied through repository secrets (`GROVE_API_KEY`, `FACTORY_API_KEY`, `GITHUB_TOKEN`). The generation step has a 60-minute timeout.
 
 ## Rollback and limitations
 
@@ -265,4 +271,25 @@ The cohort order is `@mdbrain/lib`, `@mdbrain/wiki-engine`, `@mdbrain/memory-bri
 - Atlas Search, Vector Search, `$rankFusion`, `$rerank`, and auto-embedding depend on a matching MongoDB topology. A transaction-capable replica set alone does not provide those search features.
 - The repository provides a tested OpenNext deployment path only for `apps/web`. The API and MCP Wrangler files do not replace their implemented Node and stdio runtime requirements.
 
-For a shorter local procedure, see [Getting started](overview--getting-started). For service internals, see [Architecture](overview--architecture), [API](apps--api), and [Memory bridge](packages--memory-bridge).
+## Key source files
+
+| File | Role |
+| --- | --- |
+| `apps/api/wrangler.jsonc` | Cloudflare Workers config for the API Worker |
+| `apps/mcp/wrangler.jsonc` | Cloudflare Workers config for the MCP Worker |
+| `apps/web/wrangler.jsonc` | Cloudflare Workers config for the web app via OpenNext |
+| `apps/api/src/server.ts` | Node entry point with graceful shutdown |
+| `apps/web/open-next.config.ts` | OpenNext Cloudflare configuration |
+| `apps/web/next.config.ts` | Next.js configuration with static export support |
+| `docker/docker-compose.minimal.yml` | Minimal replica-set MongoDB for local API setup |
+| `docker/mongodb/docker-compose.preview.yml` | Atlas Local preview with search and auto-embedding |
+| `docker/mongodb/docker-compose.mongodb.yml` | Multi-tier MongoDB profiles (standalone, replicaset, fullstack) |
+| `.github/workflows/ci.yml` | CI pipeline: typecheck, lint, build, test |
+| `.github/workflows/publish.yml` | npm publish with provenance |
+| `.github/workflows/droid-wiki-refresh.yml` | Automated wiki refresh on push to main |
+| `docs/platform/PRODUCTION-READY.md` | Production readiness checklist and gates |
+| `docs/platform/self-host.md` | Self-hosting guide |
+| `docs/platform/publish.md` | Package cohort publishing order and tarball inspection |
+| `package.json` | Workspace scripts and tool versions |
+
+For a shorter local procedure, see [Getting started](overview--getting-started). For service internals, see [Architecture](overview--architecture), [API](apps--api), and [Memory bridge](packages--memory-bridge). For environment variables, see [Configuration](reference--configuration). For CI and linting details, see [Build system, linters, CI](how-to-contribute--tooling). For security boundaries before exposing the API, see [Security](security).

@@ -1,6 +1,14 @@
 # Background
 
+Active contributors: Rom Iluz
+
 MDBrain is a governed company wiki backed by MongoDB and paired with Memongo for long-term agent memory. Wiki pages are the durable, browsable product artifact; Memongo supplies memory ingestion, lifecycle, and retrieval through a versioned HTTP service.
+
+## A young project with rapid evolution
+
+MDBrain started on 2026-07-08 with a single import commit (`3695cfe`) that brought 365 files and 133,325 lines of Memongo source into a new repository. In the six weeks that followed, the project gained a governed wiki engine, OKF interchange, hybrid search, contradiction detection, self-maintenance, connectors, a web console, and a Memongo HTTP boundary that replaced the copied memory engine entirely. By 2026-08-23 the tree had moved from 365 files to 313, with tracked TypeScript and JavaScript files falling from 256 to 152 even as new wiki and delivery code was added.
+
+That compression is visible in the commit history. Three repo-wide renames hit 234, 231, and 238 files in the first week alone. The largest single rewrite, the Memongo HTTP cutover on 2026-08-19, changed 403 files with 34,852 insertions and 113,081 deletions. The project's young age and rapid evolution mean that early design assumptions sometimes changed within days of being written down. For the commit-by-commit sequence, see [Timeline and history](lore).
 
 ## How the product took shape
 
@@ -48,6 +56,5 @@ See [Design decisions](background--design-decisions) for the reasons behind this
 - [Architecture](overview--architecture) traces current runtime requests.
 - [Wiki engine](packages--wiki-engine) documents the MDBrain-owned knowledge layer.
 - [Memory bridge](packages--memory-bridge) documents the Memongo boundary.
-- [Cleanup opportunities](cleanup-opportunities) lists verified maintenance work in the current tree.
-
-The original rationale is preserved in [`docs/specs/2026-07-08-mdbrain-llm-wiki-design.md`](../../docs/specs/2026-07-08-mdbrain-llm-wiki-design.md). The accepted service-boundary specification is [`docs/specs/2026-08-16-mdbrain-refactor-over-memongo-http.md`](../../docs/specs/2026-08-16-mdbrain-refactor-over-memongo-http.md).
+- [Security](security) documents trust boundaries and authorization.
+- [Coding patterns](how-to-contribute--patterns-and-conventions) documents conventions for contributing.

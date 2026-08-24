@@ -1,41 +1,42 @@
 # Fun facts
 
-These facts are measured from the 54 commits and tracked files on `origin/main` through 2026-08-23. Counts describe that Git snapshot, not untracked workspace files.
+These facts are measured from the 54 commits and tracked files on `origin/main` through 2026-08-23. Counts describe that Git snapshot, not untracked workspace files. The dated narrative behind each fact is in the companion page, [Project lore](lore).
 
-## The name took a detour
+## Naming archaeology
 
 The imported repository was named Memongo on 2026-07-08. On 2026-07-09, commit `b177c8e` changed the product and package namespace to MBrain and `@mbrain/*`. Later that day, commit `f0674dd` intended to rename MBrain to MDBrain but left the transposed spelling `mdbrian` across 658 exact text matches and paths such as `packages/mdbrian-memory/`. Commit `483cf3a` corrected `mdbrian` to `mdbrain` on 2026-07-12.
 
-That makes the supported chronology Memongo → MBrain → the accidental `mdbrian` spelling → MDBrain. The shorter `mdbrian` → `mdbrain` repair is still visible through Git rename detection.
+That makes the supported chronology Memongo → MBrain → the accidental `mdbrian` spelling → MDBrain. The shorter `mdbrian` → `mdbrain` repair is still visible through Git rename detection. The commit subjects record what changed, but not why the transposition slipped through; the most plausible reading is a mechanical find-and-replace that missed the adjacent-letter swap, though the history alone cannot confirm that.
 
-## The largest tracked source is historical evidence
+## The longest active source file
 
-Counting lines in every tracked `.ts`, `.tsx`, `.js`, `.mjs`, and `.cjs` blob, the largest files are:
+Among current non-test application and package sources, `apps/api/src/routes/v1.ts` is the largest at 2,502 lines. It is also one of the oldest paths in the repository, present since the 2026-07-08 import. The file carries the entire v1 HTTP route surface in one module, which makes it both a useful entry point for understanding the API and an obvious refactoring candidate. The [Cleanup opportunities](cleanup-opportunities) page picks up the same signal.
 
-1. `docs/research/evidence/2026-08-13/service-boundary/openapi-spec-v200.ts` at 2,803 lines.
-2. `apps/api/src/app.test.ts` at 2,681 lines.
-3. `apps/api/src/routes/v1.ts` at 2,502 lines.
-4. `apps/api/src/openapi-spec.ts` at 2,337 lines.
-5. `docs/research/evidence/2026-08-13/service-boundary/laneC-v1-v200.ts` and `docs/research/evidence/2026-08-13/service-boundary/v1-v200.ts`, tied at 2,221 lines each.
+For scale, the next largest active sources are `apps/api/src/openapi-spec.ts` at 2,337 lines and `apps/mcp/src/server.ts` at 1,571 lines. The single largest tracked text blob overall is not live code at all — it is a captured service-boundary artifact at `docs/research/evidence/2026-08-13/service-boundary/openapi-spec-v200.ts`, 2,803 lines of archived contract evidence.
 
-The first entry is a captured service-boundary artifact, not live runtime code. Among current non-test application and package sources, `apps/api/src/routes/v1.ts`, `apps/api/src/openapi-spec.ts`, and `apps/mcp/src/server.ts` are the three largest at 2,502, 2,337, and 1,571 lines.
+## Zero TODO and FIXME markers
 
-## Some 2026-07-08 code is unchanged
+An exact search of tracked TypeScript, JavaScript, and related source files finds zero `TODO`, zero `FIXME`, and zero `HACK` markers. A case-insensitive search finds six uses of `todo` or `todos`, but all six are domain vocabulary in memory categories, client types, research evidence, or a test fixture rather than code-debt annotations.
 
-Several current source blobs are byte-for-byte identical to the initial import. The surviving shared-library set includes `packages/lib/src/concurrency.ts`, `packages/lib/src/env.ts`, `packages/lib/src/errors.ts`, `packages/lib/src/mime.ts`, `packages/lib/src/retry.ts`, `packages/lib/src/secrets.ts`, and `packages/lib/src/types.memory.ts`.
+This is unusual for a 54-commit, seven-week-old repository. It may reflect a preference for tracking work in GitHub Issues rather than inline markers, or simply that the codebase is young enough that debt has not accumulated in comments. Either way, there is no commented-out backlog hidden in the source.
 
-Other foundational paths, including `apps/api/src/app.ts`, `apps/api/src/routes/v1.ts`, `apps/mcp/src/server.ts`, `packages/client/src/client.ts`, `packages/tools/src/index.ts`, and `packages/memory-bridge/src/memory-config.ts`, also date to 2026-07-08, but their contents have evolved.
+## The two-line package
 
-## There are no uppercase debt markers
+`packages/mdbrain-memory/src/index.ts` is exactly two lines:
 
-An exact search of tracked text files finds zero `TODO` markers and zero `FIXME` markers. A case-insensitive search finds six uses of `todo` or `todos`, but all six are domain vocabulary in memory categories, client types, research evidence, or a test fixture rather than code-debt annotations.
+```typescript
+export * from "@mdbrain/memory-bridge"
+export * from "@mdbrain/client"
+```
 
-## The biggest deletion was an architectural boundary
+It is a pure re-export facade. The package — published as `@mdbrain/memory` — owns no implementation of its own. Despite having only two lines of source, it exposes 83 unique exported symbols, because it merges the surfaces of `@mdbrain/memory-bridge` (31 symbols) and `@mdbrain/client` (52 symbols) into a single import path for consumers. The symbol counts are tabulated in [By the numbers](by-the-numbers).
 
-The 2026-08-19 Memongo HTTP cutover deleted 200 files from `packages/memory-engine/`. In the same commit, `packages/memory-bridge/` grew from 10 tracked files to 22. The repository therefore became smaller while acquiring a stricter service contract and a clearer ownership boundary.
+This is the smallest source file in the monorepo by a wide margin. The next smallest active package entry point is an order of magnitude larger. The facade exists so that agents can install one package and reach both the HTTP client and the gateway contract without learning two namespaces.
 
-## One day accounts for ten commits
+## Growth through subtraction
 
-The busiest date in the recorded history is 2026-07-30, with ten commits. That single day added wiki revisions and transclusion, adopted OKF 0.2 vocabulary, hardened imports and exports, expanded MCP maintenance tools, and applied several memory-engine fixes shortly before the engine was removed from the repository.
+The repository's file count moved the wrong way for a project that was gaining features. The tree opened at 365 files on 2026-07-08 and closed at 313 tracked files on 2026-08-23. Tracked TypeScript and JavaScript files fell from 256 to 152 over the same window.
 
-For how these facts map to the current runtime, read [`overview/architecture.md`](overview--architecture). The dated narrative is in the companion background page, [`lore.md`](lore).
+The reason is the 2026-08-19 Memongo HTTP boundary cutover. Commit `09ca531` deleted all 200 files under `packages/memory-engine/` in a single rewrite. That removal outweighed everything the project added in the same period — the governed wiki, the delivery state machine, the captured Memongo 2.0.1 contract, and the web showcase. The repository became smaller and stricter at the same time: it lost a copied engine and gained a version-pinned HTTP boundary.
+
+For how the post-cutover ownership split maps to the current runtime, read [Architecture](overview--architecture). The design review that motivated the boundary is recorded in [Background](background).

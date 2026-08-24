@@ -4,112 +4,159 @@ Active contributors: Rom Iluz
 
 ## Purpose
 
-`@mdbrain/memory-bridge` is the trusted server-side boundary between MDBrain and Memongo. It pins the accepted Memongo contract to version `2.0.1`, checks the canonical OpenAPI SHA-256 digest before operations, and exposes typed MDBrain functions instead of Memongo storage internals.
-
-Applications that call the public MDBrain API should use [`@mdbrain/client`](packages--client). The bridge holds upstream tenant and control credentials and therefore belongs behind the [API application](apps--api), not in browsers or untrusted clients.
+`@mdbrain/memory-bridge` is the versioned HTTP gateway through which trusted server-side code reaches Memongo. It pins a specific Memongo OpenAPI contract (version 2.0.1), verifies it at runtime, and exposes a stable set of adapter functions that the API server and MCP server call. The package owns four concerns: contract verification, an HTTP client with idempotency and deadline enforcement, an operation policy table that classifies each Memongo call, and a singleton gateway that ties them together.
 
 ## Directory layout
 
-```text
-packages/memory-bridge/
-├── src/
-│   ├── mdbrain-bridge.ts              Public compatibility adapter
-│   ├── memongo-runtime.ts             Pinned runtime and readiness
-│   ├── memongo-http-client.ts         HTTP and contract boundary
-│   ├── memongo-operation-policy.ts    Operation policy table
-│   ├── memongo-gateway-contract.ts    Wire validators and adapters
-│   ├── memongo-memory-gateway.ts      Typed gateway
-│   ├── memory-contract-types.ts       Memory lifecycle types
-│   └── mdbrain-export.ts              Deterministic signed exports
-└── package.json
+```
+packages/memory-bridge/src/
+  mdbrain-bridge.ts           Stable adapter (public entry point)
+  memongo-http-client.ts      HTTP client: contract verify, deadlines, retry
+  memongo-gateway-contract.ts Operation type guards and adapt functions
+  memongo-memory-gateway.ts   Gateway: execute(), retrieve(), readiness
+  memongo-operation-policy.ts Per-operation policy table (24 operations)
+  memongo-runtime.ts          Singleton gateway, env config, readiness
+  memory-config.ts            mdbrain.json file + env config resolution
+  memory-contract-types.ts    Structured memory, procedure, lifecycle types
+  mdbrain-export.ts           Signed, deterministic export bundles
 ```
 
 ## Key abstractions
 
-| Abstraction | Responsibility |
-| --- | --- |
-| `MemongoHttpClient` | Validates the base URL, verifies compatibility, selects credentials, applies deadlines, sends HTTP requests, and maps failures to `MemongoHttpError` |
-| `MEMONGO_OPERATION_POLICIES` | Defines each operation's method, path, read/write kind, credential lane, idempotency mode, and retry classification |
-| `RETAINED_OPERATION_DEFINITIONS` | Defines body or query transport, response validation, and adaptation into gateway return values |
-| `MemongoMemoryGateway` | Executes retained operations and composes compatibility, retrieval, and optional control-plane readiness checks |
-| `mdbrainBridge*` functions | Present the stable MDBrain-facing API for search, context, writes, lifecycle operations, feedback, and status |
-| Export bundle helpers | Canonicalize JSON-compatible and selected non-JSON values, sign bundles with HMAC-SHA256, and verify signatures in constant time |
+| Abstraction | File | Role |
+|---|---|---|
+| `MemongoHttpClient` | `packages/memory-bridge/src/memongo-http-client.ts` | Fetch wrapper with contract verification, idempotency, deadlines |
+| `MemongoHttpError` | `packages/memory-bridge/src/memongo-http-client.ts` | Typed error with `code`, `retryable`, `outcome` fields |
+| `MEMONGO_OPERATION_POLICIES` | `packages/memory-bridge/src/memongo-operation-policy.ts` | Per-operation method, path, kind, credential, idempotency, retry |
+| `RETAINED_OPERATION_DEFINITIONS` | `packages/memory-bridge/src/memongo-gateway-contract.ts` | Per-operation transport, validate (type guard), adapt function |
+| `MemongoMemoryGateway` | `packages/memory-bridge/src/memongo-memory-gateway.ts` | Implements `MemoryGateway`; dispatches execute/retrieve |
+| `MemoryGateway` | `packages/memory-bridge/src/memongo-memory-gateway.ts` | Interface with `execute()` and `retrieve()` |
+| `MemongoReadinessError` | `packages/memory-bridge/src/memongo-memory-gateway.ts` | Readiness probe failure tagged by dependency lane |
+| `MEMONGO_CONTRACT_VERSION` | `packages/memory-bridge/src/memongo-runtime.ts` | Pinned `"2.0.1"` |
+| `MEMONGO_CONTRACT_SHA256` | `packages/memory-bridge/src/memongo-runtime.ts` | Pinned contract digest |
+| `StructuredMemoryEntry` | `packages/memory-bridge/src/memory-contract-types.ts` | Typed structured memory record (14 type variants) |
+| `MemoryStableHandle` | `packages/memory-bridge/src/memory-contract-types.ts` | Versioned, revisioned handle for lifecycle operations |
 
-The runtime singleton resolves `MEMONGO_API_URL` and `MEMONGO_API_KEY`, with optional `MEMONGO_CONTROL_API_KEY`. It also pins `MEMONGO_CONTRACT_VERSION` and `MEMONGO_CONTRACT_SHA256` in `packages/memory-bridge/src/memongo-runtime.ts`.
+## Pinned contract
+
+`packages/memory-bridge/src/memongo-runtime.ts` pins two constants:
+
+```ts
+export const MEMONGO_CONTRACT_VERSION = "2.0.1"
+export const MEMONGO_CONTRACT_SHA256 =
+  "01680e7ba03674ae06c899856d7521e95e66d5d1be465f172080907dc29cb8bc"
+```
+
+Before any request is dispatched, `MemongoHttpClient.checkCompatibility()` fetches `/openapi.json` from the Memongo base URL, canonicalizes the JSON (recursively sorting object keys), computes SHA-256, and compares both the version string and the digest against the pinned values. A mismatch throws `MemongoHttpError` with code `INCOMPATIBLE_CONTRACT`. The compatibility check is cached for 60 seconds (configurable via `MEMONGO_COMPATIBILITY_TTL_MS`) so repeated calls do not re-fetch the OpenAPI document on every operation.
 
 ## How it works
 
 ```mermaid
 sequenceDiagram
-    participant API as apps/api
-    participant Adapter as mdbrainBridge function
+    participant Bridge as mdbrain-bridge.ts
+    participant Runtime as memongo-runtime.ts
     participant Gateway as MemongoMemoryGateway
     participant Client as MemongoHttpClient
-    participant Memongo as Memongo 2.0.1
+    participant Memongo as Memongo HTTP
 
-    API->>Adapter: Typed operation
-    Adapter->>Gateway: Operation name and input
-    Gateway->>Client: Policy-bound request and validator
+    Bridge->>Runtime: getMemongoGateway()
+    Runtime->>Gateway: new MemongoMemoryGateway(client)
+    Bridge->>Gateway: execute("writeEvent", input, opts)
+    Gateway->>Client: request({operation, body, validate})
+    Client->>Client: checkCompatibility()
     Client->>Memongo: GET /openapi.json
-    Memongo-->>Client: Versioned OpenAPI document
-    Client->>Client: Canonicalize and verify SHA-256
-    Client->>Memongo: Authorized operation request
+    Memongo-->>Client: OpenAPI document
+    Client->>Client: canonicalize + SHA-256 compare
+    Client->>Memongo: POST /v1/write-event (Bearer, idempotency-key)
     Memongo-->>Client: JSON response
-    Client->>Gateway: Validated wire value
-    Gateway->>Adapter: Adapted typed result
-    Adapter-->>API: MDBrain response
+    Client->>Client: validate(response)
+    Client-->>Gateway: validated wire value
+    Gateway-->>Bridge: adapted output
 ```
 
-Compatibility results are cached for `MEMONGO_COMPATIBILITY_TTL_MS`, which defaults to 60 seconds. Concurrent default compatibility checks share one in-flight promise. The client rejects credential-bearing URLs and requires HTTPS, except when `MEMONGO_ALLOW_INSECURE_LOCAL=1` explicitly permits a loopback HTTP URL.
+### HTTP client
 
-## Operation and failure policy
+`MemongoHttpClient` in `packages/memory-bridge/src/memongo-http-client.ts` handles the wire layer. On construction it validates the base URL (rejecting credentials in the URL, requiring HTTPS except for explicit loopback development via `MEMONGO_ALLOW_INSECURE_LOCAL=1`), the tenant API key, and the contract SHA-256 format. Each `request()` call:
 
-Read operations use tenant credentials and are classified as transient-retryable. `status`, `embeddingProbe`, and `vectorProbe` use the optional control credential. The operation policy is the source of truth for whether an operation accepts a body or query, requires idempotency, and can be retried.
+1. Looks up the operation policy and enforces preconditions — a `header`-idempotency operation must carry an idempotency key; a `GET` must not have a body; a `POST` must not have query parameters.
+2. Runs `checkCompatibility()` if the cache has expired.
+3. Selects the credential: `tenant` for read/write operations, `control` for control-plane probes (`status`, `embeddingProbe`, `vectorProbe`).
+4. Sets a deadline via `AbortSignal.timeout` (default 10 seconds, overridable per request) and chains the caller's `AbortSignal`.
+5. Attaches `Authorization: Bearer`, `x-request-id` (auto-generated UUID if not supplied), and `idempotency-key` headers.
+6. On a non-OK response, maps the HTTP status to a `MemongoHttpError` with a `MemongoFailureCode` and a `MemongoWriteOutcome` (`"not-applied"`, `"applied"`, or `"unknown"`). For write operations that time out or are cancelled, the outcome is `"unknown"` with code `OUTCOME_UNKNOWN` — the caller cannot know whether the write landed.
 
-`add` and `writeEvent` require an `Idempotency-Key` and classify a retry as safe only with the same key. `writeEvents` uses per-item idempotency. Other writes are not classified as retryable. The HTTP client does not perform a retry loop itself; it reports `retryable`, `retryAfterMs`, and write outcome information so the caller can make a policy-aware decision.
+### Operation policy
 
-`MemongoHttpError` separates failure code, HTTP status, retryability, and write outcome. A timeout, cancellation, malformed response, network failure, or upstream 5xx after a write may produce an `unknown` outcome. Callers must not treat that state as proof that the write was not applied.
+`packages/memory-bridge/src/memongo-operation-policy.ts` defines a static table of 24 operations. Each entry specifies:
 
-## Readiness and response validation
+- **method** — `GET` or `POST`
+- **path** — the `/v1/...` route
+- **kind** — `read`, `write`, or `control-read`
+- **credential** — `tenant` or `control`
+- **idempotency** — `none`, `header` (single item), or `per-item` (batch)
+- **retry** — `never`, `same-key` (safe to retry with the same idempotency key), or `transient` (retryable on transient failures)
 
-Readiness always verifies the contract and a retrieval request through `/v1/state`. Deployments may additionally require `control`, `embedding`, or `vector` lanes through `MEMONGO_READINESS_CONTROL_LANES`. A lane failure is wrapped in `MemongoReadinessError` with the failing dependency.
+Read operations (`search`, `searchDetailed`, `searchKb`, `recallConversation`, `profile`, `hydrateActiveSlate`, `discoveryProjection`, `contextBundle`, `state`, `lifecycleGet`, `lifecycleHistory`) use tenant credentials, no idempotency, and transient retry. Write operations (`add`, `writeEvent`, `writeEvents`) use tenant credentials, header or per-item idempotency, and same-key retry. Lifecycle mutations (`lifecycleUpdate`, `lifecycleDelete`, `procedureOutcome`, `memoryFeedback`) and extraction use tenant credentials with no idempotency and never-retry. Control-plane reads (`status`, `embeddingProbe`, `vectorProbe`) require the control API key.
 
-Every retained operation has a response predicate in `packages/memory-bridge/src/memongo-gateway-contract.ts`. The gateway rejects malformed JSON and structurally incompatible responses before adapting envelopes such as `{ results }` or `{ receipts }` into MDBrain return values.
+### Gateway contract
 
-## Signed export bundles
+`packages/memory-bridge/src/memongo-gateway-contract.ts` pairs each operation with a `validate` type guard and an `adapt` function. The type guards are runtime predicates — for example, `isSearchEnvelope` checks that the response is an object with a `results` array where every element has `path`, `startLine`, `endLine`, `score`, `snippet`, and `source` as the right types. The `adapt` function extracts the payload the caller expects (e.g., unwrapping `.results` from the envelope). `MemongoMemoryGateway.execute()` passes the validate function to the HTTP client and runs adapt on the wire value before returning.
 
-`packages/memory-bridge/src/mdbrain-export.ts` creates deterministic export bytes by recursively sorting object keys while preserving array order. It normalizes `Date`, binary data, `Map`, `Set`, and selected BSON values into tagged JSON objects, then signs the canonical bytes with HMAC-SHA256. Callers remain responsible for supplying arrays in stable order and for protecting `MDBRAIN_EXPORT_SIGNING_KEY`.
+### Readiness
 
-The package's public `"."` export is built from `packages/memory-bridge/src/mdbrain-bridge.ts`; the export-bundle module is an internal source module rather than a re-export from that entry point.
+`MemongoMemoryGateway.checkReadiness()` probes dependencies in order: contract (via `checkCompatibility`), retrieval (via a `state` call), then optional control lanes (`control`, `embedding`, `vector`). Each lane maps to a probe: `status` for control, `embeddingProbe` for embedding, `vectorProbe` for vector search. A failed lane throws `MemongoReadinessError` tagged with the dependency name. The required control lanes are configured via `MEMONGO_READINESS_CONTROL_LANES` (comma-separated `control,embedding,vector`); enabling any lane requires `MEMONGO_CONTROL_API_KEY`.
+
+### Singleton runtime
+
+`packages/memory-bridge/src/memongo-runtime.ts` lazily creates a single `MemongoMemoryGateway` backed by a single `MemongoHttpClient`. `getMemongoGateway()` returns the singleton, and `checkMemongoReadiness()` augments the readiness report with the pinned contract version and SHA-256. Configuration is resolved from environment variables: `MEMONGO_API_URL` (required), `MEMONGO_API_KEY` (required), `MEMONGO_CONTROL_API_KEY` (optional), `MEMONGO_TIMEOUT_MS` (default 10,000), and `MEMONGO_COMPATIBILITY_TTL_MS` (default 60,000).
+
+### Config resolution
+
+`packages/memory-bridge/src/memory-config.ts` resolves MDBrain configuration from a JSON file (`~/.mdbrain/mdbrain.json` by default, overridable via `MDBRAIN_CONFIG_PATH`) merged with environment variables. `buildMdbrainConfig()` reads the file, then overlays `MDBRAIN_FORCE_MONGODB_URI` or `MDBRAIN_MONGODB_URI` for the connection string, and `MDBRAIN_MONGODB_COLLECTION_PREFIX` for the collection prefix. The workspace directory defaults to `~/.mdbrain/workspace` unless `MDBRAIN_WORKSPACE_DIR` is set.
+
+### Export adapter
+
+`packages/memory-bridge/src/mdbrain-export.ts` provides a deterministic, signed export mechanism. `canonicalizeExportBundle()` deep-sorts object keys and normalizes non-JSON types (`Date` to ISO string, `Buffer`/`Uint8Array` to tagged base64 objects, `Map`/`Set` to tagged arrays, BSON `ObjectId`/`Decimal128`/`Long`/`Timestamp` to tagged objects) so that two exports of the same scope with no intervening writes produce byte-identical JSON. `signExportBundle()` HMAC-SHA256 signs the canonical bytes using `MDBRAIN_EXPORT_SIGNING_KEY`, and `verifyExportBundle()` does a constant-time comparison.
+
+## Stable adapter
+
+`packages/memory-bridge/src/mdbrain-bridge.ts` is the package's main entry point. It exports 25+ async functions that each delegate to `getMemongoGateway().execute(operation, input, options)`. The functions resolve `agentId` from the explicit parameter, `MDBRAIN_AGENT_ID`, or default to `"main"`. Notable functions:
+
+- `mdbrainBridgeSearch` / `mdbrainBridgeSearchKB` / `mdbrainBridgeSearchDetailed` — retrieval
+- `mdbrainBridgeWriteConversationEvent` / `mdbrainBridgeAdd` — conversation writes with idempotency
+- `mdbrainBridgeWriteStructuredMemory` / `mdbrainBridgeWriteProcedure` — typed memory upserts
+- `mdbrainBridgeHydrateActiveSlate` / `mdbrainBridgeBuildDiscoveryProjection` / `mdbrainBridgeBuildContextBundle` — state assembly
+- `mdbrainBridgeRecallConversation` — conversation recall with role and time-range filters
+- `mdbrainBridgeGetLifecycleItem` / `mdbrainBridgeUpdateLifecycleItem` / `mdbrainBridgeDeleteLifecycleItem` / `mdbrainBridgeGetLifecycleHistory` — lifecycle management
+- `mdbrainBridgeReportProcedureOutcome` / `mdbrainBridgeApplyMemoryFeedback` — feedback signals
+- `mdbrainBridgeCheckReadiness` / `mdbrainBridgeShutdown` — lifecycle
 
 ## Integration points
 
-- `apps/api/src/routes/v1.ts` maps the public [API](api) to bridge functions.
-- `apps/api/src/app.ts` includes bridge readiness in application startup and readiness handling.
-- `apps/api/src/memory-delivery-runtime.ts` uses idempotent bridge writes before wiki promotion.
-- `packages/memory-bridge/src/mdbrain-bridge.ts` imports shared scope types from [`@mdbrain/lib`](packages--lib).
-- `docs/contracts/memongo/2.0.1/openapi.json` is the captured upstream contract whose canonical digest is pinned by the runtime.
-
-See [Features](features) for the capabilities built on these operations, [Security](security) for credential and transport boundaries, and [Reference](reference) for environment configuration.
+- [Hono HTTP API server](apps--api) — routes v1 memory requests through these adapter functions
+- [MCP stdio adapter](apps--mcp) — calls the same adapter functions server-side
+- [Client](packages--client) — the HTTP client SDK that applications use to reach the API that calls this bridge
+- [System architecture](overview--architecture) — memory path topology
+- [Trust boundaries](security) — why this package is trusted and the client is not
+- [Governed wiki engine](wiki-engine/index.md) — the other server-side engine the API calls
 
 ## Entry points for modification
 
-- Add or change a Memongo operation in `packages/memory-bridge/src/memongo-operation-policy.ts` and `packages/memory-bridge/src/memongo-gateway-contract.ts` together. Keep method, credential, idempotency, transport, validator, and adapter definitions aligned.
-- Add the MDBrain-facing function in `packages/memory-bridge/src/mdbrain-bridge.ts` only after the operation policy and wire contract exist.
-- Change the pinned version or digest in `packages/memory-bridge/src/memongo-runtime.ts` only with a reviewed capture under `docs/contracts/memongo/`.
-- Extend error mapping and transport safeguards in `packages/memory-bridge/src/memongo-http-client.ts`; preserve unknown-outcome semantics for ambiguous writes.
-- Update deterministic export normalization in `packages/memory-bridge/src/mdbrain-export.ts` with matching round-trip, ordering, and signature tests.
+- **Add a new Memongo operation**: add it to `MemongoOperationName` and `MEMONGO_OPERATION_POLICIES` in `packages/memory-bridge/src/memongo-operation-policy.ts`, add a type guard and adapt function in `RETAINED_OPERATION_DEFINITIONS` in `packages/memory-bridge/src/memongo-gateway-contract.ts`, add the operation type to `MemoryGatewayOperations`, then expose an adapter function in `packages/memory-bridge/src/mdbrain-bridge.ts`.
+- **Change the pinned contract version**: update `MEMONGO_CONTRACT_VERSION` and `MEMONGO_CONTRACT_SHA256` in `packages/memory-bridge/src/memongo-runtime.ts`. The SHA-256 must match the canonicalized OpenAPI document from the new Memongo deployment.
+- **Adjust readiness lanes**: change `MEMONGO_CONTROL_READINESS_LANES` handling in `packages/memory-bridge/src/memongo-runtime.ts` or the probe logic in `MemongoMemoryGateway.checkReadiness()`.
+- **Add export normalization for a new BSON type**: extend `canonicalize()` in `packages/memory-bridge/src/mdbrain-export.ts`.
 
 ## Key source files
 
-| File | Purpose |
-| --- | --- |
-| `packages/memory-bridge/src/mdbrain-bridge.ts` | Public MDBrain compatibility functions and server-side types |
-| `packages/memory-bridge/src/memongo-runtime.ts` | Environment resolution, pinned contract identity, singleton gateway, and readiness |
-| `packages/memory-bridge/src/memongo-http-client.ts` | Secure transport, compatibility checks, deadlines, credentials, and typed failures |
-| `packages/memory-bridge/src/memongo-operation-policy.ts` | Central method, path, credential, idempotency, and retry policy |
-| `packages/memory-bridge/src/memongo-gateway-contract.ts` | Retained operation inputs, outputs, validators, and response adapters |
-| `packages/memory-bridge/src/memongo-memory-gateway.ts` | Gateway execution and readiness orchestration |
-| `packages/memory-bridge/src/memory-contract-types.ts` | Lifecycle, structured-memory, procedure, recall, and provider-status types |
-| `packages/memory-bridge/src/mdbrain-export.ts` | Canonical export serialization, signing, and verification |
-| `docs/contracts/memongo/2.0.1/openapi.json` | Captured Memongo 2.0.1 OpenAPI contract |
+| File | Lines | Role |
+|---|---|---|
+| `packages/memory-bridge/src/mdbrain-bridge.ts` | 608 | Stable adapter; public entry point |
+| `packages/memory-bridge/src/memongo-http-client.ts` | 370 | HTTP client with contract verification and deadlines |
+| `packages/memory-bridge/src/memongo-gateway-contract.ts` | 340 | Operation type guards and adapt functions |
+| `packages/memory-bridge/src/memongo-memory-gateway.ts` | 215 | Gateway implementation and readiness |
+| `packages/memory-bridge/src/memongo-operation-policy.ts` | 130 | Per-operation policy table |
+| `packages/memory-bridge/src/memongo-runtime.ts` | 120 | Singleton gateway, env config, readiness |
+| `packages/memory-bridge/src/memory-contract-types.ts` | 190 | Structured memory, procedure, lifecycle types |
+| `packages/memory-bridge/src/memory-config.ts` | 100 | Config file and env resolution |
+| `packages/memory-bridge/src/mdbrain-export.ts` | 230 | Signed, deterministic export bundles |

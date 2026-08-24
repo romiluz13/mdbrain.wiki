@@ -1,6 +1,8 @@
 # Tooling
 
-MDBrain is a Bun-managed TypeScript monorepo. Turborepo schedules workspace tasks, Biome checks formatting and lint rules, Vitest runs code tests, and package-specific TypeScript configurations enforce the shared strict baseline.
+Active contributors: Rom Iluz
+
+MDBrain is a Bun-managed TypeScript monorepo. Turborepo schedules workspace tasks, Biome checks formatting and lint rules, Vitest runs code tests, and package-specific TypeScript configurations enforce the shared strict baseline. Repository scripts handle publishability validation, contract capture, evaluation, and package publication.
 
 ## Runtime and package manager
 
@@ -23,14 +25,19 @@ bun run --cwd apps/web test
 bun run --cwd packages/wiki-engine check-types
 ```
 
-## Turborepo task graph
+## Build system
 
-The root scripts in `package.json` delegate `build`, `dev`, `test`, and `check-types` to Turborepo. `turbo.json` defines the scheduling rules:
+The root scripts in `package.json` delegate `build`, `dev`, `test`, and `check-types` to Turborepo. `turbo.json` defines the task graph and dependency ordering:
 
-- `build` runs upstream workspace builds first and caches `.next/**`, `dist/**`, and the docs integrity marker while excluding `.next/cache/**`.
-- `test` runs after upstream builds and does not declare cached output.
-- `check-types` runs after upstream builds and type checks.
-- `dev` is persistent and uncached.
+| Task | Depends on | Outputs | Notes |
+| --- | --- | --- | --- |
+| `build` | `^build` (upstream builds first) | `.next/**` (excluding `.next/cache/**`), `dist/**`, `.turbo/docs-integrity.txt` | Cached; inputs include `.env*` |
+| `test` | `^build` | none | Runs after upstream builds; not cached |
+| `lint` | `^lint` | none | Runs after upstream lint |
+| `check-types` | `^build`, `^check-types` | none | Runs after upstream builds and type checks |
+| `dev` | none | none | Persistent, uncached |
+
+The `^` prefix in `dependsOn` means a task waits for the same task in upstream workspace dependencies. For example, `build` in `apps/api` waits for `build` in `@mdbrain/lib`, `@mdbrain/memory-bridge`, and `@mdbrain/wiki-engine` before running. This ordering means a downstream workspace always compiles against freshly built upstream output.
 
 Use the root commands for cross-workspace validation:
 
@@ -45,31 +52,123 @@ The root test script also runs `scripts/*.test.ts` after Turborepo finishes.
 
 ## Biome formatting and linting
 
-`biome.json` is the formatting and linting source of truth. It uses tabs, double quotes in JavaScript and TypeScript, semicolons as needed, and the recommended lint rules. Import organization is intentionally disabled.
+`biome.json` is the formatting and linting source of truth:
+
+| Setting | Value |
+| --- | --- |
+| Indent style | Tab |
+| Indent width | 2 |
+| Quote style | Double quotes (JavaScript and TypeScript) |
+| Semicolons | As needed |
+| Lint rules | `recommended` |
+| `noUnusedVariables` | warn |
+| `noUnusedImports` | warn |
+| `noNonNullAssertion` | warn |
+| `useAsConstAssertion` | error |
+| `useSelfClosingElements` | error |
+| Import organization | Off |
+| VCS integration | Git, uses `.gitignore` |
 
 Check the repository without modifying files:
 
 ```bash
-bun run lint
-bun run format
+bun run lint        # biome check . --diagnostic-level=error
+bun run format      # biome format .
 ```
 
 Apply fixes deliberately:
 
 ```bash
-bun run lint:fix
-bun run format:fix
+bun run lint:fix    # biome check . --diagnostic-level=error --write
+bun run format:fix  # biome format --write .
 ```
 
-Biome excludes generated and dependency directories such as `node_modules`, `.next`, `.output`, `.turbo`, `dist`, `build`, and coverage output. Do not hand-format generated artifacts to make a check pass.
+Biome excludes generated and dependency directories such as `node_modules`, `.next`, `.output`, `.turbo`, `dist`, `build`, coverage output, `docker`, and `archive`. Do not hand-format generated artifacts to make a check pass.
 
-## TypeScript
+## TypeScript configuration
 
-`tsconfig.base.json` establishes strict ESM-oriented TypeScript with `module` and `moduleResolution` set to `NodeNext`, an ES2023 target, isolated modules, declaration output support, and no emit by default.
+`tsconfig.base.json` establishes the shared strict baseline:
+
+| Option | Value |
+| --- | --- |
+| `target` | ES2023 |
+| `module` | NodeNext |
+| `moduleResolution` | NodeNext |
+| `strict` | true |
+| `noEmit` | true |
+| `isolatedModules` | true |
+| `declaration` | true |
+| `resolveJsonModule` | true |
+| `esModuleInterop` | true |
+| `skipLibCheck` | true |
+| `forceConsistentCasingInFileNames` | true |
+
+The root `tsconfig.json` extends `tsconfig.base.json`, adds `noEmit: true`, and includes `packages/*/src/**/*`, `apps/*/src/**/*`, and `scripts/**/*`. It excludes `node_modules`, `dist`, and `archive`.
 
 Each buildable workspace owns its output configuration. Most packages compile with `tsc`; `apps/api` and `apps/mcp` emit from `src/` to `dist/`. The web type check runs `next typegen` before `tsc`, and `packages/client` also checks `packages/client/tsconfig.type-tests.json`.
 
 Use explicit `.js` extensions in TypeScript imports where the existing NodeNext source does so. Avoid `any`, preserve strict types, and keep files near 500 lines when a meaningful split exists. See [Patterns and conventions](how-to-contribute--patterns-and-conventions) for repository-specific boundary and error-handling rules.
+
+## CI pipeline
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main`. The `quality` job installs with the frozen Bun lockfile and runs five steps in order:
+
+1. **Typecheck** — `bun run check-types`
+2. **Lint** — `bun run lint`
+3. **Build** — `bun run build`
+4. **Check publishability** — `bun run check-publishability`
+5. **Test** — `bun run test`
+
+A PR that breaks any step will not pass CI. The local quality gate in [Development workflow](how-to-contribute--development-workflow) mirrors this sequence.
+
+## Publish workflow
+
+`.github/workflows/publish.yml` runs on `v*` tags or manual dispatch. The `publish` job:
+
+1. Installs with `bun install --frozen-lockfile`.
+2. Builds, tests, and checks publishability.
+3. Resolves the package cohort through `scripts/publish-package-cohort.ts paths`.
+4. For each resolved package, reads the name and version from its `package.json`.
+5. Checks `npm view` to skip already-published versions.
+6. Publishes with `npm publish --access public --provenance` (requires `id-token: write` permissions).
+7. If a publish fails with "previously published versions," the workflow treats it as a skip rather than an error.
+
+The `NPM_TOKEN` secret provides authentication. Do not use the publish workflow as a substitute for the pull request gates.
+
+### Publishable package cohort
+
+`scripts/publish-package-cohort.ts` defines the publishable packages:
+
+| Package | Directory | Supported surface |
+| --- | --- | --- |
+| `@mdbrain/lib` | `packages/lib` | No (internal runtime support) |
+| `@mdbrain/wiki-engine` | `packages/wiki-engine` | Yes |
+| `@mdbrain/memory-bridge` | `packages/memory-bridge` | Yes |
+| `@mdbrain/client` | `packages/client` | Yes |
+| `@mdbrain/tools` | `packages/tools` | Yes |
+| `@mdbrain/memory` | `packages/mdbrain-memory` | Yes |
+
+The `paths` subcommand prints one directory per line for the publish workflow to iterate. `validatePublishablePackages` checks for duplicate paths and names. `validatePublishWorkflow` verifies the workflow configuration. Public packages must not depend on private workspace-only packages; `check-publishability` enforces this.
+
+### Check publishability
+
+`scripts/check-publishability.ts` runs before publication to catch issues early. It imports `publishablePackages`, `validatePublishablePackages`, and `validatePublishWorkflow` from `scripts/publish-package-cohort.ts`, then runs `npm pack --dry-run` against each package and inspects the resulting tarball. It rejects:
+
+- Source files (`src/`) in the tarball
+- Test files (`.test.ts`, `.e2e.test.ts`, `.test-mocks.ts`, `test/`)
+- `tsconfig.json` in the tarball
+
+It also validates required metadata fields (`license`, `repository`, `homepage`, `bugs`) in each `package.json`. Run it locally before opening a PR:
+
+```bash
+bun run check-publishability
+```
+
+## Wiki refresh automation
+
+`.github/workflows/droid-wiki-refresh.yml` runs on every push to `main`. It installs Factory Droid, configures the Grove GLM 5.2 Fireworks model, and runs `droid exec` with the `/wiki` command to regenerate the `droid-wiki` baseline. The workflow commits the refreshed wiki with the identity "Droid Wiki Bot" and uploads it to the GitHub Wiki. It uses `FACTORY_API_KEY` and `GITHUB_TOKEN` secrets and has a 60-minute timeout.
+
+This automation keeps the wiki in sync with the default branch. The wiki content you are reading was generated by this workflow.
 
 ## Repository scripts
 
@@ -105,12 +204,4 @@ bun run web:preview
 
 The documentation application uses Mintlify. Its build script runs `scripts/check-docs-integrity.mjs`, and `bun run --cwd apps/docs validate:mintlify` runs `scripts/validate-mintlify-build.mjs`.
 
-See the [web application](apps--web), [documentation application](apps--docs), and [Agent integrations](features--agent-integrations) for the surfaces these tools build.
-
-## Automation
-
-`.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It installs with the frozen Bun lockfile, then runs type checking, linting, building, publishability validation, and tests.
-
-`.github/workflows/publish.yml` runs for `v*` tags or manual dispatch. It builds, tests, checks publishability, resolves the package cohort through `scripts/publish-package-cohort.ts`, and publishes packages in dependency order. Do not use the publish workflow as a substitute for the pull request gates.
-
-`.github/workflows/droid-wiki-refresh.yml` runs on pushes to `main` and `factory/use-grove-wiki`. It installs Factory Droid, configures a custom Grove GLM 5.2 model, and regenerates the repository wiki with the `/wiki` command, uploading the result to the GitHub Wiki tab. The workflow uses `GROVE_API_KEY`, `FACTORY_API_KEY`, and `GITHUB_TOKEN` secrets.
+See the [web application](apps--web), [documentation application](apps--docs), and [Agent integrations](features--agent-integrations) for the surfaces these tools build. For the full contribution cycle, see [Development workflow](how-to-contribute--development-workflow). For CI and deployment details, see [Deployment](deployment). For environment variables, see [Configuration](reference--configuration).

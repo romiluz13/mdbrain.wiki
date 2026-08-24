@@ -1,26 +1,27 @@
 # Reference
 
+Active contributors: Rom Iluz
+
 These pages collect MDBrain's configuration, public data shapes, and direct dependencies. They describe the current repository rather than a proposed deployment.
 
 ## Reference pages
 
 | Page | Use it to |
 | --- | --- |
-| [Configuration](reference--configuration) | Set API, wiki, Memongo, logging, embedding, LLM, and web environment variables. |
-| [Data models](reference--data-models) | Understand the wiki, governance, memory lifecycle, context bundle, delivery, mutation, and principal records. |
-| [Dependencies](reference--dependencies) | Trace workspace package edges, external libraries, infrastructure, and development tooling. |
+| [Configuration](reference--configuration) | Set API, wiki, Memongo, logging, embedding, and LLM environment variables. |
+| [Data models](reference--data-models) | Understand wiki collections, memory lifecycle types, delivery and mutation intents, and client-facing types. |
+| [Dependencies](reference--dependencies) | Trace workspace package edges, external libraries, infrastructure services, and development tooling. |
 
 ## Source map
 
 | Subject | Authoritative source |
 | --- | --- |
 | Environment template | `.env.example` |
-| Workspace and scripts | `package.json` and package-level `package.json` files |
-| API runtime | `apps/api/src/app.ts`, `apps/api/src/server.ts`, and `apps/api/src/principal.ts` |
-| Memongo boundary | `packages/memory-bridge/src/memongo-runtime.ts` and `packages/memory-bridge/src/memongo-http-client.ts` |
-| Wiki storage | `packages/wiki-engine/src/wiki-store.ts` and `packages/wiki-engine/src/wiki-schema.ts` |
-| Public client models | `packages/client/src/client.ts` and `packages/client/src/types.ts` |
-| Local MongoDB | `docker/docker-compose.minimal.yml` and `docker/mongodb/` |
-| Continuous integration | `.github/workflows/ci.yml` and `.github/workflows/publish.yml` |
+| Workspace and scripts | `package.json` and per-package `package.json` files |
+| Wiki collection schemas | `packages/wiki-engine/src/wiki-schema.ts` |
+| Memory contract types | `packages/memory-bridge/src/memory-contract-types.ts` |
+| Client-facing types | `packages/client/src/types.ts` |
+| API runtime | `apps/api/src/app.ts`, `apps/api/src/server.ts` |
+| Local MongoDB | `docker/mongodb/` |
 
-For system boundaries and request flow, see [Architecture](overview--architecture). For the shortest local setup, see [Getting started](overview--getting-started).
+For system boundaries and request flow, see [architecture](overview--architecture). For the shortest local setup, see [getting started](overview--getting-started). For trust boundaries and security, see [security](security).

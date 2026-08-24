@@ -1,87 +1,130 @@
 # MCP tools
 
-Active contributors: Rom Iluz
-
-The MCP server is a stdio adapter over `@mdbrain/client`. It publishes agent-friendly tool schemas, validates selected enum inputs, calls the HTTP API, and serializes each result as JSON text rather than accessing memory or wiki storage directly.
+The MCP server is a stdio adapter over `@mdbrain/client`. It publishes 30 agent-friendly tool definitions, validates selected enum inputs, calls the HTTP API, and serializes each result as JSON text. The server never accesses memory or wiki storage directly; its only authority is the bearer credential supplied to `MdbrainClient`.
 
 ## Runtime and configuration
 
-Active contributors: Rom Iluz
+`apps/mcp/src/server.ts` creates an MCP `Server` named `mdbrain` at version `2.0.0` and connects it to `StdioServerTransport`. Its `MdbrainClient` reads `MDBRAIN_API_URL` and `MDBRAIN_API_KEY`, so authentication, scoping, rate limits, governance, and server errors are identical to direct HTTP calls.
 
-`apps/mcp/src/server.ts` creates an MCP `Server` named `mdbrain` at version `2.0.0` and connects it to `StdioServerTransport`. Its `MdbrainClient` reads `MDBRAIN_API_URL` and `MDBRAIN_API_KEY`, so authentication, scoping, rate limits, governance, and server errors are the same as direct HTTP calls.
+The default API URL is `http://127.0.0.1:3847` when `MDBRAIN_API_URL` is absent. The bearer token is optional only when the API itself is running in trusted development mode. Deployment and environment details are covered by the [MCP app](apps--mcp), [API](api), and [configuration](reference--configuration) pages.
 
-The default client URL is `http://127.0.0.1:3847` when `MDBRAIN_API_URL` is absent. The bearer token is optional only when the API itself is running in trusted development mode. Deployment and environment details are covered by the [MCP app](apps--mcp), [HTTP API](api), and [configuration reference](reference--configuration).
+## Connecting from Claude Desktop
 
-## Memory tool mapping
+Add the MDBrain MCP server to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`):
 
-Active contributors: Rom Iluz
+```json
+{
+  "mcpServers": {
+    "mdbrain": {
+      "command": "node",
+      "args": ["--import", "tsx", "apps/mcp/src/server.ts"],
+      "cwd": "/path/to/mdbrain",
+      "env": {
+        "MDBRAIN_API_URL": "http://127.0.0.1:3847",
+        "MDBRAIN_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
 
-| MCP tool | Client method | HTTP endpoint | Notes |
-| --- | --- | --- | --- |
-| `mdbrain_search` | `search` | `POST /v1/search` | General scoped memory search |
-| `mdbrain_search_kb` | `searchKB` | `POST /v1/search-kb` | Knowledge-base search |
-| `mdbrain_search_detailed` | `searchDetailed` | `POST /v1/search-detailed` | Advanced recipes and retrieval diagnostics |
-| `mdbrain_add` | `add` | `POST /v1/add` | Requires `content` and `idempotencyKey` tool arguments |
-| `mdbrain_write_event` | `writeEvent` | `POST /v1/write-event` | Requires role, body, and idempotency key |
-| `mdbrain_write_structured` | `writeStructured` | `POST /v1/write-structured` | Direct structured-memory upsert |
-| `mdbrain_write_procedure` | `writeProcedure` | `POST /v1/write-procedure` | Direct procedure upsert |
-| `mdbrain_profile` | `profile` | `POST /v1/profile` | Profile synthesis |
-| `mdbrain_state_unified` | `state` | `GET /v1/state` | Profile, blocks, and bundle in one call |
-| `mdbrain_hydrate_active_slate` | `hydrateActiveSlate` | `POST /v1/hydrate-active-slate` | Small high-salience memory set |
-| `mdbrain_discovery_projection` | `buildDiscoveryProjection` | `POST /v1/discovery-projection` | Entity, topic, change, or contradiction projection |
-| `mdbrain_build_context_bundle` | `buildContextBundle` | `POST /v1/context-bundle` | Full or wake-up prompt context |
+The `cwd` should point to the repository root so `@mdbrain/client` resolves from the workspace. The `start` script in `apps/mcp/package.json` runs `node --import tsx src/server.ts`, which is equivalent. After saving the config, restart Claude Desktop and the 30 `mdbrain_*` tools become available.
 
-`mdbrain_search_detailed` exposes the named search recipe and execution overrides but not every family-specific HTTP filter. `mdbrain_build_context_bundle` is the broadest prompt-assembly tool and can include profile and discovery sections. For endpoint semantics, see [memory and context](api--memory), [hybrid retrieval](features--hybrid-retrieval), and [context delivery](features--context-delivery).
+## Connecting from Cursor
 
-## Recall and lifecycle aliases
+Add the server to Cursor's MCP settings (`Settings` > `MCP` > `Add new MCP server`):
 
-Active contributors: Rom Iluz
+- **Name:** `mdbrain`
+- **Type:** `stdio`
+- **Command:** `node --import tsx apps/mcp/src/server.ts`
+- **Working directory:** `/path/to/mdbrain`
+- **Environment variables:** `MDBRAIN_API_URL=http://127.0.0.1:3847`, `MDBRAIN_API_KEY=your-api-key`
 
-Several tools have semantic aliases so agents can discover the same operation under either lifecycle or memory language. Aliases call the same client method and endpoint; they do not create separate data paths.
+Cursor discovers the tool list through the MCP `ListTools` request and surfaces them in chat. See [agent integrations](features--agent-integrations) for broader integration patterns.
 
-| MCP tools | Client method | HTTP endpoint |
+## Search and recall tools
+
+| Tool | Description | HTTP endpoint |
 | --- | --- | --- |
-| `mdbrain_recall_conversation`, `mdbrain_recall_messages` | `recallConversation` | `POST /v1/recall-conversation` |
-| `mdbrain_lifecycle_get`, `mdbrain_memory_get` | `getLifecycleItem` | `POST /v1/lifecycle/get` |
-| `mdbrain_lifecycle_update`, `mdbrain_memory_update` | `updateLifecycleItem` | `POST /v1/lifecycle/update` |
-| `mdbrain_lifecycle_delete`, `mdbrain_memory_delete` | `deleteLifecycleItem` | `POST /v1/lifecycle/delete` |
-| `mdbrain_lifecycle_history`, `mdbrain_memory_history` | `getLifecycleHistory` | `POST /v1/lifecycle/history` |
+| `mdbrain_search` | General scoped memory search | `POST /v1/search` |
+| `mdbrain_search_kb` | Knowledge-base search over imported reference documents | `POST /v1/search-kb` |
+| `mdbrain_search_detailed` | Full CRAG search pipeline with scored results, trust annotations, and source provenance | `POST /v1/search-detailed` |
+| `mdbrain_recall_conversation` | Search and retrieve past conversation messages with canonical citations | `POST /v1/recall-conversation` |
+| `mdbrain_recall_messages` | Semantic alias for `mdbrain_recall_conversation` | `POST /v1/recall-conversation` |
 
-Conversation recall supports semantic or filter-only lookup, exact time boundaries, role filters, session filtering, and optional tool messages. Lifecycle tools require the full stable handle returned by get or history. The server clamps recall and history limits to 1–200 before dispatch.
+`mdbrain_search` accepts `query`, `agentId`, `limit`, `minScore`, `scope`, and `scopeRef`. `mdbrain_search_detailed` exposes the named search recipe and execution overrides through `searchConfig` but not every family-specific HTTP filter. `mdbrain_recall_conversation` and `mdbrain_recall_messages` are aliases that call the same client method; they do not create separate data paths. The server clamps recall and history limits to 1–200 before dispatch.
 
-Two additional mutation tools use lifecycle handles:
+## Conversation and direct write tools
 
-| MCP tool | Client method | HTTP endpoint | Semantics |
+| Tool | Description | HTTP endpoint | Required arguments |
 | --- | --- | --- | --- |
-| `mdbrain_procedure_outcome` | `reportProcedureOutcome` | `POST /v1/procedures/outcome` | Records success or failure on a canonical procedure |
-| `mdbrain_memory_feedback` | `applyMemoryFeedback` | `POST /v1/memory/feedback` | Confirms, corrects, or invalidates a structured memory |
+| `mdbrain_add` | Add a user message to memory | `POST /v1/add` | `content`, `idempotencyKey` |
+| `mdbrain_write_event` | Write a conversation event of any role | `POST /v1/write-event` | `role` (`user`/`assistant`/`system`/`tool`), `body`, `idempotencyKey` |
+| `mdbrain_write_structured` | Write a structured-memory entry directly | `POST /v1/write-structured` | `entry` |
+| `mdbrain_write_procedure` | Write a step-by-step procedure | `POST /v1/write-procedure` | `entry` |
 
-`correct` feedback requires a structured patch. `irrelevant` can carry invalidation provenance. Lifecycle deletion uses invalidate-with-history semantics even though its authorization capability is `hard-delete`.
+`mdbrain_add` and `mdbrain_write_event` use their caller-supplied idempotency keys for same-key retries through the client transport. Both accept `agentId`, `sessionId`, `scope`, `scopeRef`, and `requestId`. Direct structured and procedure writes are unkeyed upserts and are not automatically retried.
 
-## Wiki tool mapping
+## Lifecycle and memory aliases
 
-Active contributors: Rom Iluz
+Several tools have semantic aliases so agents can discover the same operation under either lifecycle or memory language. Each alias pair calls the same client method and endpoint.
 
-| MCP tool | Client method | HTTP behavior | Notes |
+| Tool | Description | HTTP endpoint |
+| --- | --- | --- |
+| `mdbrain_lifecycle_get` | Get the current structured memory or procedure for a stable handle | `POST /v1/lifecycle/get` |
+| `mdbrain_memory_get` | Semantic alias for `mdbrain_lifecycle_get` | `POST /v1/lifecycle/get` |
+| `mdbrain_lifecycle_update` | Update a structured memory or procedure, creating a new revision and preserving history | `POST /v1/lifecycle/update` |
+| `mdbrain_memory_update` | Semantic alias for `mdbrain_lifecycle_update` | `POST /v1/lifecycle/update` |
+| `mdbrain_lifecycle_delete` | Invalidate the current version and preserve history (not a hard delete) | `POST /v1/lifecycle/delete` |
+| `mdbrain_memory_delete` | Semantic alias for `mdbrain_lifecycle_delete` | `POST /v1/lifecycle/delete` |
+| `mdbrain_lifecycle_history` | Fetch ordered revision history for a structured memory or procedure | `POST /v1/lifecycle/history` |
+| `mdbrain_memory_history` | Semantic alias for `mdbrain_lifecycle_history` | `POST /v1/lifecycle/history` |
+
+All lifecycle and memory tools require a `handle` argument carrying the full stable handle returned by a prior get or history call. The handle object must include `family`, `id`, `agentId`, `scope`, `scopeRef`, `revision`, `state`, and either `structured.{type,key}` or `procedure.{procedureId}`. Update tools also require a `patch` object whose shape depends on the handle family.
+
+Lifecycle deletion uses invalidate-with-history semantics even though its authorization capability is `hard-delete`. The `invalidatedBy` argument is optional metadata about why the current version was invalidated.
+
+## Feedback and procedure outcome tools
+
+| Tool | Description | HTTP endpoint | Required arguments |
 | --- | --- | --- | --- |
-| `mdbrain_wiki_search` | `wikiSearch` | `POST /v1/wiki/search` | Governed hybrid search with kind, trust, recipe, and result filters |
-| `mdbrain_wiki_get` | `wikiGet` | `GET /v1/wiki/{slug}` | Gets JSON, rendered Markdown, or HTML; slugs may contain `/` |
-| `mdbrain_wiki_apply` | `wikiApply` | `POST /v1/wiki`, then PATCH on 409 | Create-or-update operation that bumps revision on update |
-| `mdbrain_wiki_export_okf` | `wikiExportOkf` | `POST /v1/wiki/okf-export` | Governed filesystem export; can return file content |
-| `mdbrain_wiki_import_okf` | `wikiImportOkf` | `POST /v1/wiki/okf-import` | Transactional bundle import |
-| `mdbrain_wiki_lint` | `wikiLint` | `GET /v1/wiki/lint` | Pages and unresolved contradictions for review |
+| `mdbrain_procedure_outcome` | Record whether a procedure succeeded or failed | `POST /v1/procedures/outcome` | `handle` (procedure family), `success` (boolean) |
+| `mdbrain_memory_feedback` | Apply `confirm`, `correct`, or `irrelevant` feedback to a structured memory | `POST /v1/memory/feedback` | `handle` (structured family), `signal` |
 
-The MCP surface does not expose wiki list, delete, or revision-history tools. It also does not expose the memory extraction endpoint or delivery-administration endpoint. Call the [wiki HTTP API](api--wiki) or [TypeScript client](packages--client) when those operations are needed.
+`correct` feedback requires a `patch` argument with the same structured lifecycle patch fields as a lifecycle update. `irrelevant` can carry optional `invalidatedBy` provenance. Both tools accept optional `note` and `actorRole` (`user`/`assistant`/`system`) arguments.
 
-`mdbrain_wiki_apply` requires a complete page shape because it may need to create the page. The client first tries create; only `409` triggers the PATCH fallback. Import requires a valid trust tier and the API's `change-permissions` authorization. Export is governance-filtered and requires the API's `export` capability.
+## Context and state tools
+
+| Tool | Description | HTTP endpoint |
+| --- | --- | --- |
+| `mdbrain_profile` | Synthesize a profile from memory (preferences, decisions, facts, todos, entities, episodes) | `POST /v1/profile` |
+| `mdbrain_state_unified` | Get all three state surfaces (profile, blocks, bundle) in one call | `GET /v1/state` |
+| `mdbrain_hydrate_active_slate` | Load the highest-salience active memories for the current session | `POST /v1/hydrate-active-slate` |
+| `mdbrain_discovery_projection` | Build an entity-brief, topic-brief, what-changed, or contradiction-report | `POST /v1/discovery-projection` |
+| `mdbrain_build_context_bundle` | Build a prompt-ready context bundle from memory | `POST /v1/context-bundle` |
+
+`mdbrain_discovery_projection` requires `kind` (`entity-brief`/`topic-brief`/`what-changed`/`contradiction-report`); entity and topic briefs also require `query`. `mdbrain_build_context_bundle` is the broadest prompt-assembly tool and can include profile and discovery sections. Its `mode` argument accepts `full` or `wake-up`; `wake-up` returns a compact 250-token projection for session start. See [context delivery](features--context-delivery) for the feature flow.
+
+## Wiki tools
+
+| Tool | Description | HTTP behavior | Required arguments |
+| --- | --- | --- | --- |
+| `mdbrain_wiki_search` | Hybrid search over the wiki (vector + full-text + RRF fusion) with governance filters | `POST /v1/wiki/search` | `query` |
+| `mdbrain_wiki_get` | Get a wiki page by slug (JSON, Markdown, or HTML) | `GET /v1/wiki/{slug}` | `slug`, `scope`, `scopeRef` |
+| `mdbrain_wiki_apply` | Create or update a wiki page (bumps revision on update) | `POST /v1/wiki`, then `PATCH` on `409` | `kind`, `title`, `slug`, `summary`, `body`, `frontmatter`, `scope`, `scopeRef`, `trustTier` |
+| `mdbrain_wiki_export_okf` | Export wiki pages to an OKF bundle on disk | `POST /v1/wiki/okf-export` | `scope`, `scopeRef`, `outDir` |
+| `mdbrain_wiki_import_okf` | Import an OKF bundle directory into the wiki | `POST /v1/wiki/okf-import` | `bundleDir`, `scope`, `scopeRef`, `trustTier`, `okfBundleId` |
+| `mdbrain_wiki_lint` | List wiki pages and unresolved contradictions for review | `GET /v1/wiki/lint` | `scope`, `scopeRef` |
+
+The MCP surface does not expose wiki list, delete, or revision-history tools. It also does not expose the memory extraction endpoint or the delivery-administration endpoint. Call the [wiki HTTP API](api--wiki) or [TypeScript client](packages--client) when those operations are needed.
+
+`mdbrain_wiki_apply` requires a complete page shape because it may need to create the page. The client first tries create; only `409` triggers the PATCH fallback. Import requires a valid trust tier and the API's `change-permissions` authorization. Export is governance-filtered and requires the API's `export` capability. See [wiki endpoints](api--wiki) for endpoint semantics.
 
 ## Result and error behavior
 
-Active contributors: Rom Iluz
-
 Every tool response includes JSON serialized into an MCP text content item. Recall, lifecycle, outcome, and feedback paths also use `structuredContent`, wrapping array payloads as `{ items }` and scalar payloads as `{ value }`. Consumers should treat the text JSON as the common representation across all tools.
 
-`handleToolCall` catches validation, transport, and API errors and returns:
+`handleToolCall` in `apps/mcp/src/server.ts` catches validation, transport, and API errors and returns:
 
 ```json
 {
@@ -104,15 +147,11 @@ Unknown tool names return an MCP error result rather than throwing out of the re
 
 ## Scope and security
 
-Active contributors: Rom Iluz
-
 Tool callers can pass the same six memory scopes as HTTP callers: `session`, `user`, `agent`, `workspace`, `tenant`, and `global`. The API key's grants still constrain these values. Wiki tools require explicit scope identity where the corresponding endpoint requires it, and all wiki reads remain subject to trust and permission governance.
 
 The MCP server never receives a privileged storage handle. Its only authority is the bearer credential supplied to `MdbrainClient`, which keeps the trust boundary at the HTTP API. See [security](security) for key policy and [governed wiki](features--governed-wiki) for page visibility.
 
 ## Key source files
-
-Active contributors: Rom Iluz
 
 | File | Purpose |
 | --- | --- |
@@ -125,11 +164,13 @@ Active contributors: Rom Iluz
 
 ## Related pages
 
-Active contributors: Rom Iluz
-
+- [API](api)
+- [Memory endpoints](api--memory)
+- [Wiki endpoints](api--wiki)
 - [MCP app](apps--mcp)
-- [API app](apps--api)
-- [TypeScript client](packages--client)
+- [Hono HTTP API server](apps--api)
+- [TypeScript client SDK](packages--client)
 - [Agent integrations](features--agent-integrations)
-- [Security](security)
-- [Reference](reference)
+- [Cross-cutting capabilities](features)
+- [Environment variables](reference--configuration)
+- [Trust boundaries](security)

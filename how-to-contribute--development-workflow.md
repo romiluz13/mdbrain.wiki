@@ -1,6 +1,8 @@
 # Development workflow
 
-Use a short branch-to-merge loop: claim one issue, branch from `main`, make the smallest coherent change, run progressively broader checks, and open a focused pull request.
+Active contributors: Rom Iluz
+
+Use a short branch-to-merge loop: claim one issue, branch from `main`, make the smallest coherent change, run progressively broader checks, and open a focused pull request. The local quality gate mirrors CI, so a clean local run is the fastest path to a reviewable PR.
 
 ## Prepare the branch
 
@@ -38,7 +40,7 @@ Preserve the rules in [Patterns and conventions](how-to-contribute--patterns-and
 
 Update every affected public surface together. An HTTP contract change commonly requires aligned edits to `apps/api/src/routes/v1.ts`, `apps/api/src/openapi-spec.ts`, and `packages/client/src/client.ts`. If agents can call the behavior, also inspect `apps/mcp/src/server.ts` and `packages/tools/src/index.ts`.
 
-## Test while coding
+## Run the local quality gate
 
 Start with the narrowest test that exercises the change. For example:
 
@@ -47,15 +49,26 @@ bunx vitest run packages/wiki-engine/src/wiki-search.test.ts
 bun run --cwd apps/api test
 ```
 
-Then run the complete local workflow from the repository root:
+Then run the complete local workflow from the repository root, in the order defined by `CONTRIBUTING.md`:
 
 ```bash
+bun install
 bun run lint
 bun run check-types
 bun run build
 bun run test
 bun run check-publishability
 ```
+
+Each command delegates to Turborepo through the root scripts in `package.json`:
+
+| Command | What it does |
+| --- | --- |
+| `bun run lint` | Runs `biome check . --diagnostic-level=error` across the repository. |
+| `bun run check-types` | Runs `turbo run check-types`, which type-checks each workspace after its upstream builds. |
+| `bun run build` | Runs `turbo run build`, compiling workspaces in dependency order (`^build`). |
+| `bun run test` | Runs `turbo run test` (after upstream builds), then runs `scripts/*.test.ts` with Vitest. |
+| `bun run check-publishability` | Runs `scripts/check-publishability.ts` to validate the publishable package cohort. |
 
 See [Testing](how-to-contribute--testing) for browser, accessibility, and live-dependency gates. A web interaction change should run `bun run --cwd apps/web test:e2e`; a release or production-readiness change should run the integrated proof commands with real dependencies.
 
@@ -94,3 +107,38 @@ Merge only when:
 - The pull request contains one coherent change and no secret or unrelated file.
 
 Do not treat a successful merge as permission to publish packages or deploy the web application. Publishing is a separate tagged or manually dispatched workflow in `.github/workflows/publish.yml`, and deployment uses the explicit commands documented in [Tooling](how-to-contribute--tooling).
+
+## Release rules
+
+`CONTRIBUTING.md` defines the release constraints that apply before and during publication:
+
+- Do not claim production readiness unless every release-blocking lane is green. The lanes are defined in `docs/platform/PRODUCTION-READY.md` and `docs/platform/validation-pack.md`.
+- Do not publish from a dirty working tree.
+- Do not add public package dependencies on private workspace-only packages. `scripts/check-publishability.ts` catches this.
+- Prefer deleting dead surfaces over carrying them as implied product commitments.
+
+The publish workflow in `.github/workflows/publish.yml` runs on `v*` tags or manual dispatch. It builds, tests, checks publishability, resolves the package cohort through `scripts/publish-package-cohort.ts`, and publishes each package to npm with provenance. Packages already published at the same version are skipped. See [Tooling](how-to-contribute--tooling) and [Deployment](deployment) for the full pipeline.
+
+## Documentation rules
+
+`CONTRIBUTING.md` defines where different kinds of documentation belong:
+
+- Keep the public product story in `README.md`, `apps/docs`, and `docs/platform`.
+- Put migration and historical material under `docs/migration`.
+- Put research or brainstorm material under `docs/research`, `docs/experiments`, or `docs/plans`.
+- Do not teach deprecated aliases as the primary API shape.
+
+When a change alters public behavior, update the matching documentation in the same pull request. An API contract change should update `apps/api/src/openapi-spec.ts`; a configuration change should update `.env.example` and [Configuration](reference--configuration).
+
+## Definition of done
+
+A contribution is ready for merge when:
+
+- The change implements one coherent issue without adding unrelated product scope.
+- Tests cover the changed behavior and its important boundary or failure case.
+- `bun run lint`, `bun run check-types`, `bun run build`, `bun run test`, and `bun run check-publishability` pass.
+- Relevant browser, accessibility, or live-dependency gates pass when the change affects those surfaces.
+- Public behavior is reflected in the appropriate docs, `apps/api/src/openapi-spec.ts`, client, MCP, or tool surface.
+- The pull request explains the change and its verification, contains no secrets, and has resolved review feedback.
+
+Production-readiness claims require more than unit tests. Readiness, Memongo contract compatibility, MongoDB transaction support, scope isolation, idempotency replay, delivery reconciliation, and redaction checks must all remain green. See [Getting started](overview--getting-started) for the initial setup and [Security](security) for the trust boundaries behind these checks.
