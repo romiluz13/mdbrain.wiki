@@ -91,8 +91,10 @@ The wiki requires a replica set or sharded MongoDB deployment for transactions. 
 
 ## Continuous integration and publishing
 
-`.github/workflows/ci.yml` installs Bun `1.2.5` with `oven-sh/setup-bun@v2`, installs the frozen lockfile, and runs type checking, Biome linting, the Turbo build, publishability checks, and tests on pull requests and pushes to `main`. `actions/checkout@v4` provides the source checkout.
+`.github/workflows/ci.yml` installs Bun `1.2.5` with `oven-sh/setup-bun@v2`, installs the frozen lockfile, and runs type checking, Biome linting, the Turbo build, publishability checks, and tests on pull requests and pushes to `main`. `actions/checkout@v7` provides the source checkout.
 
-`.github/workflows/publish.yml` runs on version tags or manual dispatch. It adds Node.js 22 through `actions/setup-node@v4`, repeats build, test, and publishability checks, then publishes the resolved package cohort to npm with provenance. The workflow uses the `NPM_TOKEN` secret as `NODE_AUTH_TOKEN` and requests GitHub's `id-token: write` permission for provenance.
+`.github/workflows/publish.yml` runs on version tags or manual dispatch. It adds Node.js 22 through `actions/setup-node@v7`, repeats build, test, and publishability checks, then publishes the resolved package cohort to npm with provenance. The workflow uses the `NPM_TOKEN` secret as `NODE_AUTH_TOKEN` and requests GitHub's `id-token: write` permission for provenance.
+
+`.github/workflows/droid-wiki-refresh.yml` runs on pushes to `main` and `factory/use-grove-wiki`. It installs the Factory Droid CLI, configures a custom Grove GLM 5.2 model through `GROVE_API_KEY`, and runs the `/wiki` command to regenerate and upload the repository wiki to the GitHub Wiki tab. The workflow uses `FACTORY_API_KEY` and `GITHUB_TOKEN` secrets.
 
 See [Configuration](reference--configuration) for runtime variables and [How to contribute](how-to-contribute) for the repository workflow.

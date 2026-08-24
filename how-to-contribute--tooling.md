@@ -112,3 +112,5 @@ See the [web application](apps--web), [documentation application](apps--docs), a
 `.github/workflows/ci.yml` runs on pull requests and pushes to `main`. It installs with the frozen Bun lockfile, then runs type checking, linting, building, publishability validation, and tests.
 
 `.github/workflows/publish.yml` runs for `v*` tags or manual dispatch. It builds, tests, checks publishability, resolves the package cohort through `scripts/publish-package-cohort.ts`, and publishes packages in dependency order. Do not use the publish workflow as a substitute for the pull request gates.
+
+`.github/workflows/droid-wiki-refresh.yml` runs on pushes to `main` and `factory/use-grove-wiki`. It installs Factory Droid, configures a custom Grove GLM 5.2 model, and regenerates the repository wiki with the `/wiki` command, uploading the result to the GitHub Wiki tab. The workflow uses `GROVE_API_KEY`, `FACTORY_API_KEY`, and `GITHUB_TOKEN` secrets.

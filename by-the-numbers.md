@@ -1,12 +1,12 @@
 # By the numbers
 
-This snapshot measures `origin/main` as collected on 2026-08-23 at commit `e8eb3e3`. The working branch had the same tracked tree at collection time, so its source statistics were identical. Untracked files are not counted.
+This snapshot measures `origin/main` as collected on 2026-08-24 at commit `e10e553`. Untracked files are not counted.
 
-The repository contained 313 tracked files. Counts below use Git blobs rather than the working directory, exclude `bun.lock` and the generated `apps/web/next-env.d.ts`, and exclude build output, dependency directories, and binary assets. Raw line counts include blank and comment lines.
+The repository contained 314 tracked files. Counts below use Git blobs rather than the working directory, exclude `bun.lock` and the generated `apps/web/next-env.d.ts`, and exclude build output, dependency directories, and binary assets. Raw line counts include blank and comment lines.
 
 ## Size by language
 
-The tracked text corpus contains 74,592 lines across 296 files with recognized text formats. TypeScript accounts for 67.7% of those lines. Checked-in documentation, research evidence, and contract snapshots remain in this census because they are tracked text; the active-source measurements later on this page exclude archived evidence.
+The tracked text corpus contains 74,627 lines across 297 files with recognized text formats. TypeScript accounts for 67.7% of those lines. Checked-in documentation, research evidence, and contract snapshots remain in this census because they are tracked text; the active-source measurements later on this page exclude archived evidence.
 
 ```mermaid
 ---
@@ -31,14 +31,14 @@ xychart-beta
 | Plain text | 14 | 1,815 | 2.4% |
 | MDX | 13 | 1,059 | 1.4% |
 | Shell | 5 | 472 | 0.6% |
-| YAML | 6 | 316 | 0.4% |
+| YAML | 7 | 350 | 0.5% |
 | JavaScript | 2 | 197 | 0.3% |
 | MongoDB configuration | 2 | 55 | 0.1% |
 | JSONC | 3 | 41 | 0.1% |
 
 ## Source, test, and configuration inventory
 
-The active tree has 101 implementation and support source files containing 33,464 lines, 48 test files containing 14,678 lines, and 42 configuration or manifest files containing 1,294 lines. The 13 MDX product-documentation files add 1,059 content-source lines and are reported separately from implementation code.
+The active tree has 101 implementation and support source files containing 33,464 lines, 48 test files containing 14,678 lines, and 43 configuration or manifest files containing 1,329 lines. The 13 MDX product-documentation files add 1,059 content-source lines and are reported separately from implementation code.
 
 The implementation count covers TypeScript, TSX, JavaScript, CSS, and shell files under active application, package, script, and Docker paths. Test files include unit, type, and end-to-end test naming conventions. Configuration includes workspace and package manifests, TypeScript project files, deployment configuration, CI workflows, and database configuration. Files under `.scratch/` and `docs/research/evidence/` do not enter these active-source counts.
 
@@ -105,13 +105,13 @@ Activity uses committer timestamps in UTC and half-open date windows. Additions 
 
 | Window | Commits | Paths touched | Additions | Deletions | Total churn |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 2026-08-17 through 2026-08-23 | 3 | 427 | 40,731 | 113,101 | 153,832 |
-| 2026-08-10 through 2026-08-16 | 0 | 0 | 0 | 0 | 0 |
-| 2026-07-25 through 2026-08-23 | 13 | 429 | 45,522 | 113,535 | 159,057 |
-| 2026-06-25 through 2026-07-24 | 41 | 437 | 155,486 | 12,539 | 168,025 |
-| 2026-05-26 through 2026-08-23 | 54 | 575 | 201,008 | 126,074 | 327,082 |
+| 2026-08-18 through 2026-08-24 | 6 | 430 | 40,905 | 113,392 | 154,297 |
+| 2026-08-11 through 2026-08-17 | 0 | 0 | 0 | 0 | 0 |
+| 2026-07-26 through 2026-08-24 | 16 | 432 | 45,696 | 113,826 | 159,522 |
+| 2026-06-26 through 2026-07-25 | 38 | 423 | 156,630 | 10,454 | 167,084 |
+| 2026-05-26 through 2026-08-24 | 54 | 562 | 202,326 | 124,280 | 326,606 |
 
-The latest eight ISO weeks recorded 0, 25, 16, 0, 10, 0, 0, and 3 commits, from the week beginning 2026-06-29 through the week beginning 2026-08-17. On a calendar-month basis, July recorded 51 commits and August recorded 3 through 2026-08-23. The high deletion count in the latest month comes primarily from removing the copied memory engine during the Memongo HTTP boundary cutover.
+The latest eight ISO weeks recorded 22, 16, 0, 10, 0, 0, 5, and 1 commits, from the week beginning 2026-07-06 through the week beginning 2026-08-24. On a calendar-month basis, July recorded 48 commits and August recorded 6 through 2026-08-24. The high deletion count in the latest month comes primarily from removing the copied memory engine during the Memongo HTTP boundary cutover.
 
 ## Bot-attributed commits
 
@@ -121,7 +121,7 @@ This is a lower bound, not a claim that automation produced no code. Squashed ch
 
 ## Ninety-day churn hotspots
 
-Churn is additions plus deletions per source path from 2026-05-26 through 2026-08-23. Rename detection is enabled. Removed paths remain in the ranking because deletion is part of the period's maintenance cost.
+Churn is additions plus deletions per source path from 2026-05-26 through 2026-08-24. Rename detection is enabled. Removed paths remain in the ranking because deletion is part of the period's maintenance cost.
 
 | Source file | Additions | Deletions | Churn | Present on snapshot |
 | --- | ---: | ---: | ---: | --- |

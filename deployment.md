@@ -252,6 +252,8 @@ The cohort order is `@mdbrain/lib`, `@mdbrain/wiki-engine`, `@mdbrain/memory-bri
 
 `scripts/check-publishability.ts` verifies package metadata, built `dist` entry points, README inclusion, the absence of source/tests/`tsconfig.json` from tarballs, exact sibling cohort versions, and clean installation and import from packed tarballs. The publish workflow itself does not run lint or type checking, so require the CI workflow on the release commit.
 
+`.github/workflows/droid-wiki-refresh.yml` runs on pushes to `main` and `factory/use-grove-wiki`. It installs Factory Droid, configures a custom Grove GLM 5.2 model through `GROVE_API_KEY`, and runs the `/wiki` command to regenerate and upload the repository wiki to the GitHub Wiki tab. The workflow uses `FACTORY_API_KEY` and `GITHUB_TOKEN` secrets, writes with `contents: write` permission, and has a 60-minute timeout. It does not run the application test or build gates.
+
 ## Rollback and limitations
 
 - The repository has no deployment orchestrator or automated rollback command. Keep the previous API and web artifacts addressable and redeploy a known-good version when a release fails.
